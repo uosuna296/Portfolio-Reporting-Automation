@@ -1,0 +1,947 @@
+"""UO Capital - client portfolio report builder.
+
+Reads holdings (and, if present, performance history) and builds a branded
+portfolio review for each selected portfolio, as PowerPoint and/or PDF.
+
+The PowerPoint is built on templates/UO_Capital_Template.pptx (see make_template.py):
+titles, tables and native charts go into the template's placeholders, so the deck
+stays editable and new slides can use the same layouts.
+
+    pip install -r requirements.txt
+    python generate_data.py      # creates the sample data (first time only)
+    python build_reports.py
+
+The PDF is drawn directly with matplotlib, so no other software is needed.
+"""
+import io
+import subprocess
+import sys
+import textwrap
+from datetime import date, datetime
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import questionary
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import FuncFormatter
+
+plt.rcParams["font.family"] = ["Calibri", "Helvetica Neue", "Arial", "DejaVu Sans"]
+import logging
+logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
+from lxml import etree
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.dml.color import RGBColor
+from pptx.enum.chart import (XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION,
+                            XL_MARKER_STYLE, XL_TICK_LABEL_POSITION)
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.oxml.ns import qn
+from pptx.util import Inches, Pt
+
+BASE = Path(__file__).resolve().parent
+
+# ---------- Branding ----------
+FIRM = "UO Capital"
+NAVY, GOLD, GREY, LIGHT, INK = "#0B2545", "#C9A227", "#5C6B7A", "#F2F4F7", "#1F2933"
+GREEN, RED = "#1E7B4A", "#B42318"
+PALETTE = ["#0B2545", "#3E6C9C", "#C9A227", "#8DA9C4",
+           "#13315C", "#E3C86F", "#5C6B7A", "#B8C2CC"]
+PORTFOLIO_NAMES = {
+    "SHORT_DUR": "Short Duration Fixed Income",
+    "MED_DUR": "Intermediate Duration Fixed Income",
+    "LONG_DUR": "Long Duration Fixed Income",
+}
+
+RATING_SCALE = ["AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-"]
+RATING_ORDER = ["AAA", "AA", "A", "BBB"]
+MAT_BINS = [0, 1, 3, 5, 7, 10, 20, 100]
+MAT_LABELS = ["<1y", "1-3y", "3-5y", "5-7y", "7-10y", "10-20y", "20y+"]
+PERIODS = ["MTD", "QTD", "YTD", "1 Yr", "3 Yr", "5 Yr", "10 Yr", "Since Incep."]
+ROWS_PER_TABLE_SLIDE = 15
+
+COLUMNS = [  # header, width (in), formatter, alignment
+    ("Issuer", 2.9, lambda r: r.issuer, PP_ALIGN.LEFT),
+    ("Type", 1.0, lambda r: r.asset_class, PP_ALIGN.LEFT),
+    ("Coupon", 0.8, lambda r: f"{r.coupon:.3f}", PP_ALIGN.RIGHT),
+    ("Maturity", 1.1, lambda r: f"{r.maturity:%m/%d/%Y}", PP_ALIGN.RIGHT),
+    ("Rating", 0.7, lambda r: r.rating, PP_ALIGN.CENTER),
+    ("Par", 1.1, lambda r: f"{r.par:,.0f}", PP_ALIGN.RIGHT),
+    ("Price", 0.8, lambda r: f"{r.dollar_price:.2f}", PP_ALIGN.RIGHT),
+    ("Market Value", 1.3, lambda r: f"${r.market_value:,.0f}", PP_ALIGN.RIGHT),
+    ("% Port", 0.8, lambda r: f"{r.pct:.1%}", PP_ALIGN.RIGHT),
+    ("Book Yld", 0.85, lambda r: f"{r.book_yield:.2f}%", PP_ALIGN.RIGHT),
+    ("Eff Dur", 0.8, lambda r: f"{r.effective_duration:.2f}", PP_ALIGN.RIGHT),
+]
+
+
+def nice_date(ts):
+    return f"{ts:%B} {ts.day}, {ts.year}"
+
+
+# ---------- Menu ----------
+STYLE = questionary.Style([
+    ("qmark", "fg:#C9A227 bold"), ("question", "bold"),
+    ("pointer", "fg:#C9A227 bold"), ("highlighted", "fg:#C9A227 bold"),
+    ("selected", "fg:#8DA9C4"), ("instruction", "fg:#8DA9C4 italic"),
+    ("answer", "fg:#C9A227 bold"),
+])
+
+
+def answer(question):
+    """Run a prompt; exit cleanly if the user presses Ctrl+C."""
+    result = question.ask()
+    if result is None:
+        raise SystemExit("\nCancelled. Nothing was built.")
+    return result
+
+
+BACK = "← Back"
+BACK_HINT = "(type b and press Enter to go back)"
+ARROWS = "(↑/↓ to move, Enter to choose)"
+
+
+def is_back(text):
+    return text.strip().lower() in ("b", "back")
+
+
+DATE_FORMATS = ("%m/%d/%y", "%m-%d-%y", "%m%d%y", "%m/%d/%Y")
+
+
+def parse_date(text):
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(text.strip(), fmt).date()
+        except ValueError:
+            pass
+    raise ValueError(text)
+
+
+def valid_date(text):
+    try:
+        parse_date(text)
+        return True
+    except ValueError:
+        return "Please type the date as MM/DD/YY (for example 12/31/26), or b to go back"
+
+
+def menu(message, choices, default=None, back=True):
+    """Arrow-key menu. choices: list of (label, value). Returns the value, or BACK."""
+    items = [questionary.Choice(label, value=value) for label, value in choices]
+    if back:
+        items += [questionary.Separator(), questionary.Choice(BACK, value=BACK)]
+    return answer(questionary.select(message, choices=items, default=default,
+                                     instruction=ARROWS, style=STYLE))
+
+
+def typed(message, default, validate=None, back=True):
+    """Text prompt showing the current value in brackets. Enter keeps it,
+    typing replaces it, and b goes back. Returns the text, or BACK."""
+    hint = BACK_HINT if back else None
+
+    def check(text):
+        if not text.strip() or (back and is_back(text)) or validate is None:
+            return True
+        return validate(text)
+
+    value = answer(questionary.text(f"{message} [{default}]", validate=check,
+                                    instruction=hint, style=STYLE)).strip()
+    if back and is_back(value):
+        return BACK
+    return value or default
+
+
+def banner():
+    print("\n" + "=" * 62)
+    print("   UO CAPITAL  |  Portfolio Report Builder")
+    print("=" * 62)
+    print("   A few quick questions and your reports will be built.")
+    print("   Tips:  Enter keeps the value shown  |  ← Back or b goes back  |  Ctrl+C quits\n")
+
+
+def pick_holdings_file():
+    files = sorted(f for f in list(BASE.glob("*.csv")) + list((BASE / "data").glob("*.csv"))
+                   if not f.name.startswith("performance"))
+    if not files:
+        raise SystemExit("No holdings CSV found. Run `python generate_data.py` first.")
+    if len(files) == 1:
+        print(f"   Using holdings file: {files[0].relative_to(BASE)}\n")
+        return files[0]
+    choice = menu("Which holdings file should I use?",
+                  [(str(f.relative_to(BASE)), str(f.relative_to(BASE))) for f in files], back=False)
+    return BASE / choice
+
+
+FORMATS = [("PowerPoint and PDF", "both"), ("PowerPoint only", "pptx"), ("PDF only", "pdf")]
+
+
+def get_settings(df):
+    """Step-by-step questions. Every step after the first can go back to the one before."""
+    ports = sorted(df.portfolio_id.unique())
+    port_choices = [("All portfolios", "all")] + [(PORTFOLIO_NAMES.get(p, p), p) for p in ports]
+    a = {"as_of": date.today().strftime("%m/%d/%y"), "portfolio": "all", "format": "both",
+         "client": "Sample Client", "out_dir": "output"}
+
+    def step_date():
+        return typed("As-of date? Enter keeps it, or type MM/DD/YY:", a["as_of"], valid_date,
+                     back=False)
+
+    def step_portfolio():
+        return menu("Which portfolio?", port_choices, default=a["portfolio"])
+
+    def step_format():
+        return menu("Which output format?", FORMATS, default=a["format"])
+
+    def step_client():
+        return typed("Client name for the cover page? Enter keeps it, or type a new one:",
+                     a["client"])
+
+    def step_folder():
+        return typed("Save reports to which folder? Enter keeps it, or type a new one:",
+                     a["out_dir"])
+
+    def step_confirm():
+        chosen = ports if a["portfolio"] == "all" else [a["portfolio"]]
+        print("\n   Ready to build:")
+        print(f"     As of:       {a['as_of']}")
+        print(f"     Portfolios:  {', '.join(PORTFOLIO_NAMES.get(p, p) for p in chosen)}")
+        print(f"     Format:      {dict((v, k) for k, v in FORMATS)[a['format']]}")
+        print(f"     Client:      {a['client']}")
+        print(f"     Folder:      {a['out_dir']}\n")
+        choice = menu("Build these reports now?",
+                      [("Yes, build them", "build"), ("Cancel and quit", "quit")], back=True)
+        if choice == "quit":
+            raise SystemExit("OK, nothing was built.")
+        return choice
+
+    steps = [("as_of", step_date), ("portfolio", step_portfolio), ("format", step_format),
+             ("client", step_client), ("out_dir", step_folder), (None, step_confirm)]
+    i = 0
+    while i < len(steps):
+        key, ask_step = steps[i]
+        result = ask_step()
+        if result == BACK:
+            i = max(0, i - 1)
+            continue
+        if key:
+            a[key] = result
+        i += 1
+
+    return {
+        "as_of": parse_date(a["as_of"]),
+        "portfolios": ports if a["portfolio"] == "all" else [a["portfolio"]],
+        "format": a["format"], "client": a["client"], "out_dir": BASE / a["out_dir"],
+    }
+
+
+# ---------- Analytics ----------
+def summary_metrics(h, as_of):
+    mv = h.market_value.sum()
+    w = h.market_value / mv
+
+    def wavg(col):
+        return (h[col] * w).sum()
+
+    years = (h.maturity - as_of).dt.days / 365.25
+    score = h.rating.map({r: i for i, r in enumerate(RATING_SCALE)})
+    avg_quality = RATING_SCALE[int(round((score * w).sum() / w[score.notna()].sum()))]
+    return [
+        ("Market Value", f"${mv:,.0f}"),
+        ("Par Value", f"${h.par.sum():,.0f}"),
+        ("Holdings", f"{len(h)}"),
+        ("Avg. Credit Quality", avg_quality),
+        ("Avg. Coupon", f"{wavg('coupon'):.2f}%"),
+        ("Book Yield", f"{wavg('book_yield'):.2f}%"),
+        ("Yield to Worst", f"{wavg('market_yield'):.2f}%"),
+        ("Avg. Maturity", f"{(years * w).sum():.1f} yrs"),
+        ("Modified Duration", f"{wavg('modified_duration'):.2f} yrs"),
+        ("Effective Duration", f"{wavg('effective_duration'):.2f} yrs"),
+        ("Annual Coupon Income", f"${(h.par * h.coupon / 100).sum():,.0f}"),
+        ("Est. Annual Yield Income", f"${(h.market_value * h.market_yield / 100).sum():,.0f}"),
+    ]
+
+
+def weights_by(h, col, order=None, top=7):
+    w = h.groupby(col, observed=False)["market_value"].sum() / h.market_value.sum()
+    if order is not None:
+        return w.reindex(order).fillna(0)
+    w = w.sort_values(ascending=False)
+    if len(w) > top:
+        w = pd.concat([w.iloc[:top], pd.Series({"Other": w.iloc[top:].sum()})])
+    return w
+
+
+def trailing(r, months):
+    if len(r) < months:
+        return None
+    growth = (1 + r.iloc[-months:]).prod()
+    return growth ** (12 / months) - 1 if months > 12 else growth - 1
+
+
+def period_returns(p, col):
+    r = p[col]
+    end = p.month_end.iloc[-1]
+    same_year = p.month_end.dt.year == end.year
+    same_qtr = same_year & (p.month_end.dt.quarter == end.quarter)
+    n = len(r)
+    growth = (1 + r).prod()
+    return {
+        "MTD": r.iloc[-1],
+        "QTD": (1 + r[same_qtr]).prod() - 1,
+        "YTD": (1 + r[same_year]).prod() - 1,
+        "1 Yr": trailing(r, 12), "3 Yr": trailing(r, 36),
+        "5 Yr": trailing(r, 60), "10 Yr": trailing(r, 120),
+        "Since Incep.": growth ** (12 / n) - 1 if n >= 12 else growth - 1,
+    }
+
+
+def fmt_pct(v):
+    return "—" if v is None else f"{v * 100:.2f}%"
+
+
+# ---------- Charts (rendered in memory as PNG bytes, nothing saved to disk) ----------
+def to_png(fig, tight=False):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor="white", bbox_inches="tight" if tight else None)
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def style_axes(ax, title):
+    ax.set_title(title, loc="left", fontsize=11, color=NAVY, weight="bold", pad=12)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.tick_params(labelsize=8, colors=GREY)
+
+
+def donut(weights, center_label):
+    colors = [PALETTE[i % len(PALETTE)] for i, v in enumerate(weights) if v > 0]  # fixed per category
+    weights = weights[weights > 0]
+    fig, ax = plt.subplots(figsize=(4.6, 6.0), dpi=200)
+    wedges, _ = ax.pie(weights.values, colors=colors, startangle=90,
+                       counterclock=False,
+                       wedgeprops={"width": 0.32, "edgecolor": "white", "linewidth": 2})
+    ax.text(0, 0, center_label, ha="center", va="center", fontsize=13, color=NAVY, weight="bold")
+    ax.legend(wedges, [f"{k}   {v:.1%}" for k, v in weights.items()],
+              loc="upper center", bbox_to_anchor=(0.5, 0.02), frameon=False, fontsize=10)
+    ax.set_aspect("equal")
+    return to_png(fig, tight=True)
+
+
+def bar(values, title, pct=True):
+    vals = values.values * (100 if pct else 1)
+    fig, ax = plt.subplots(figsize=(6.2, 4.6), dpi=200)
+    ax.bar([str(i) for i in values.index], vals, color=NAVY, width=0.6)
+    for x, v in enumerate(vals):
+        ax.text(x, v, f"{v:.1f}%" if pct else f"{v:.2f}",
+                ha="center", va="bottom", fontsize=8, color=GREY)
+    style_axes(ax, title)
+    fig.tight_layout()
+    return to_png(fig)
+
+
+def growth_chart(p, bench_name):
+    start = p.month_end.iloc[0] - pd.offsets.MonthEnd(1)
+    dates = [start] + list(p.month_end)
+    fig, ax = plt.subplots(figsize=(6.2, 3.4), dpi=200)
+    for col, color, label in [("portfolio_return", NAVY, "Portfolio"),
+                              ("benchmark_return", GOLD, bench_name)]:
+        ax.plot(dates, [10000] + list(10000 * (1 + p[col]).cumprod()),
+                color=color, linewidth=1.8, label=label)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"${v:,.0f}"))
+    ax.legend(frameon=False, fontsize=8, loc="upper left")
+    style_axes(ax, "Growth of $10,000 Since Inception")
+    fig.tight_layout()
+    return to_png(fig)
+
+
+def calendar_chart(p, bench_name):
+    cols = ["portfolio_return", "benchmark_return"]
+    yearly = p.groupby(p.month_end.dt.year)[cols].agg(lambda s: (1 + s).prod() - 1).tail(8)
+    labels = [str(y) for y in yearly.index]
+    if p.month_end.iloc[-1].month != 12:
+        labels[-1] += " YTD"
+    x = np.arange(len(yearly))
+    fig, ax = plt.subplots(figsize=(6.2, 3.4), dpi=200)
+    ax.bar(x - 0.2, yearly.portfolio_return * 100, width=0.38, color=NAVY, label="Portfolio")
+    ax.bar(x + 0.2, yearly.benchmark_return * 100, width=0.38, color=GOLD, label=bench_name)
+    ax.axhline(0, color=GREY, linewidth=0.6)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}%"))
+    ax.legend(frameon=False, fontsize=8)
+    style_axes(ax, "Calendar Year Returns")
+    fig.tight_layout()
+    return to_png(fig)
+
+
+# ---------- Shared report content ----------
+PERF_NOTE = ("Hypothetical performance shown gross of fees for illustration only. "
+             "Periods longer than one year are annualized. — indicates the portfolio "
+             "has not existed for the full period.")
+
+
+def perf_view(perf, pid, as_of):
+    """Returns table rows and data for the performance page (None if no history)."""
+    if perf is None:
+        return None
+    p = perf[(perf.portfolio_id == pid) & (perf.month_end <= as_of)]
+    p = p.sort_values("month_end").reset_index(drop=True)
+    if p.empty:
+        return None
+    end = p.month_end.iloc[-1]
+    inception = p.month_end.iloc[0] - pd.offsets.MonthEnd(1)
+    bench = p.benchmark_name.iloc[0]
+    port = period_returns(p, "portfolio_return")
+    bmk = period_returns(p, "benchmark_return")
+    excess = {k: None if port[k] is None or bmk[k] is None else port[k] - bmk[k] for k in PERIODS}
+    return {
+        "subtitle": f"Returns as of {nice_date(end)}  |  Inception {nice_date(inception)}",
+        "rows": [("Portfolio (gross)", port), (bench, bmk), ("Excess Return", excess)],
+        "p": p,
+        "bench": bench,
+    }
+
+
+def perf_cell_color(label, v):
+    if label == "Excess Return" and v is not None:
+        return GREEN if v >= 0 else RED
+    return INK
+
+
+def holdings_chunks(h):
+    t = h.sort_values(["asset_class", "maturity"]).copy()
+    t["pct"] = t.market_value / t.market_value.sum()
+    chunks = [t.iloc[i:i + ROWS_PER_TABLE_SLIDE] for i in range(0, len(t), ROWS_PER_TABLE_SLIDE)]
+    for n, chunk in enumerate(chunks):
+        title = "Holdings" + (f" ({n + 1} of {len(chunks)})" if len(chunks) > 1 else "")
+        yield title, chunk
+
+
+DISCLOSURE = (
+    f"{FIRM} is a fictional firm created for a demonstration project. All issuers, "
+    "holdings, benchmarks and figures in this report are illustrative and do not represent "
+    "any real portfolio, client, index or security. Performance is hypothetical and shown "
+    "gross of fees. Market values reflect clean prices and exclude accrued interest. Yields "
+    "and durations are market-value weighted. Income figures are annualized estimates. "
+    "This report is not investment advice."
+)
+
+
+# ---------- PDF (drawn directly with matplotlib, no other software needed) ----------
+PAGE_W, PAGE_H = 13.333, 7.5
+ALIGN_NAMES = {PP_ALIGN.LEFT: "left", PP_ALIGN.RIGHT: "right", PP_ALIGN.CENTER: "center"}
+
+
+class PdfPage:
+    """One landscape page, positioned in inches from the top-left like the slides."""
+
+    def __init__(self, pdf):
+        self.pdf = pdf
+        self.fig = plt.figure(figsize=(PAGE_W, PAGE_H))
+        self.fig.patch.set_facecolor("white")
+
+    def rect(self, left, top, width, height, fill):
+        self.fig.add_artist(Rectangle(
+            (left / PAGE_W, 1 - (top + height) / PAGE_H), width / PAGE_W, height / PAGE_H,
+            transform=self.fig.transFigure, facecolor=fill, edgecolor="none", zorder=0))
+
+    def text(self, s, x, top, size=12, color=NAVY, bold=False, ha="left", va="top", **kw):
+        self.fig.text(x / PAGE_W, 1 - top / PAGE_H, s, fontsize=size, color=color,
+                      weight="bold" if bold else "normal", ha=ha, va=va, zorder=2, **kw)
+
+    def image(self, png, left, top, width=None, height=None):
+        img = plt.imread(io.BytesIO(png), format="png")
+        ih, iw = img.shape[:2]
+        if width is None:
+            width = height * iw / ih
+        else:
+            height = width * ih / iw
+        ax = self.fig.add_axes([left / PAGE_W, 1 - (top + height) / PAGE_H,
+                                width / PAGE_W, height / PAGE_H])
+        ax.imshow(img, aspect="auto")
+        ax.axis("off")
+
+    def save(self):
+        self.pdf.savefig(self.fig)
+        plt.close(self.fig)
+
+
+def pdf_frame(pdf, title, ctx):
+    ctx["page"] += 1
+    pg = PdfPage(pdf)
+    pg.rect(0, 0, PAGE_W, 0.95, NAVY)
+    pg.rect(0, 0.95, PAGE_W, 0.05, GOLD)
+    pg.text(title, 0.6, 0.475, 24, "#FFFFFF", True, va="center")
+    pg.text(FIRM.upper(), 12.7, 0.475, 14, GOLD, True, ha="right", va="center")
+    pg.text(f"{ctx['name']}  |  As of {ctx['as_of_label']}", 0.6, 7.15, 9, GREY, va="center")
+    pg.text(f"Fictional data for illustration only  |  {ctx['page']}",
+            12.7, 7.15, 9, GREY, ha="right", va="center")
+    return pg
+
+
+def pdf_table(pg, left, top, widths, row_h, header, header_aligns, rows, aligns, size):
+    """rows: list of rows, each a list of (text, color, bold) cells."""
+    def draw_row(cells, y, fill, row_aligns):
+        pg.rect(left, y, sum(widths), row_h, fill)
+        x = left
+        for (text, color, bold), w, align in zip(cells, widths, row_aligns):
+            tx = {"left": x + 0.08, "right": x + w - 0.08, "center": x + w / 2}[align]
+            pg.text(str(text), tx, y + row_h / 2, size, color, bold, ha=align, va="center")
+            x += w
+
+    draw_row([(h, "#FFFFFF", True) for h in header], top, NAVY, header_aligns)
+    for i, cells in enumerate(rows, start=1):
+        draw_row(cells, top + i * row_h, LIGHT if i % 2 == 0 else "#FFFFFF", aligns)
+
+
+def build_pdf(path, h, pv, views, ctx):
+    ctx = dict(ctx, page=0)
+    charts = {
+        "asset_class": donut(views["asset_class"], "Asset\nClass"),
+        "sector": donut(views["sector"], "Sector"),
+        "rating": donut(views["rating"], "Credit\nQuality"),
+        "maturity": bar(views["maturity"], "Maturity Distribution (% of market value)"),
+        "duration": bar(views["duration"], "Contribution to Effective Duration (years)", pct=False),
+    }
+    if pv:
+        pv = dict(pv, growth=growth_chart(pv["p"], pv["bench"]),
+                  calendar=calendar_chart(pv["p"], pv["bench"]))
+    meta = {"Title": f"{FIRM} Portfolio Review - {ctx['name']}", "Author": FIRM}
+    with PdfPages(path, metadata=meta) as pdf:
+        # Cover
+        ctx["page"] += 1
+        pg = PdfPage(pdf)
+        pg.rect(0, 0, PAGE_W, PAGE_H, NAVY)
+        pg.text(FIRM.upper(), 0.9, 1.7, 20, GOLD, True)
+        pg.text("Portfolio Review", 0.9, 2.2, 40, "#FFFFFF", True)
+        pg.rect(0.8, 3.1, 1.2, 0.06, GOLD)
+        pg.text(ctx["name"], 0.9, 3.4, 22, "#FFFFFF")
+        pg.text(f"Prepared for {ctx['client']}", 0.9, 4.1, 16, "#8DA9C4")
+        pg.text(f"As of {ctx['as_of_label']}", 0.9, 4.6, 16, "#8DA9C4")
+        pg.save()
+
+        # Summary
+        pg = pdf_frame(pdf, "Portfolio Summary", ctx)
+        for i, (label, value) in enumerate(summary_metrics(h, ctx["as_of"])):
+            r, c = divmod(i, 3)
+            left, top = 0.45 + c * 2.45, 1.3 + r * 1.38
+            pg.rect(left, top, 2.33, 1.25, LIGHT)
+            pg.rect(left, top, 0.07, 1.25, GOLD)
+            pg.text(label.upper(), left + 0.3, top + 0.22, 9, GREY, True)
+            pg.text(value, left + 0.3, top + 0.6, 19, NAVY, True)
+        pg.image(charts["asset_class"], 8.4, 1.25, height=5.6)
+        pg.save()
+
+        # Performance
+        if pv:
+            pg = pdf_frame(pdf, "Performance", ctx)
+            pg.text(pv["subtitle"], 0.65, 1.15, 12, GREY)
+            rows = []
+            for i, (label, vals) in enumerate(pv["rows"], start=1):
+                bold = i != 2
+                rows.append([(label, INK, bold)] + [
+                    (fmt_pct(vals[p]), perf_cell_color(label, vals[p]), bold) for p in PERIODS])
+            widths = [3.0] + [1.15] * len(PERIODS)
+            aligns = ["left"] + ["center"] * len(PERIODS)
+            pdf_table(pg, 0.55, 1.5, widths, 0.37, ["Period"] + PERIODS, aligns, rows, aligns, 11)
+            pg.image(pv["growth"], 0.45, 3.3, width=6.1)
+            pg.image(pv["calendar"], 6.8, 3.3, width=6.1)
+            pg.text(PERF_NOTE, 0.65, 6.72, 8, GREY)
+            pg.save()
+
+        # Composition
+        pg = pdf_frame(pdf, "Portfolio Composition", ctx)
+        pg.image(charts["sector"], 1.2, 1.25, height=5.6)
+        pg.image(charts["rating"], 7.6, 1.25, height=5.6)
+        pg.save()
+
+        # Maturity & duration
+        pg = pdf_frame(pdf, "Maturity & Duration Profile", ctx)
+        pg.image(charts["maturity"], 0.4, 1.5, width=6.2)
+        pg.image(charts["duration"], 6.8, 1.5, width=6.2)
+        pg.save()
+
+        # Holdings
+        aligns = [ALIGN_NAMES[c[3]] for c in COLUMNS]
+        for title, chunk in holdings_chunks(h):
+            pg = pdf_frame(pdf, title, ctx)
+            rows = [[(fmt(r), INK, False) for _, _, fmt, _ in COLUMNS]
+                    for r in chunk.itertuples(index=False)]
+            pdf_table(pg, 0.6, 1.25, [c[1] for c in COLUMNS], 0.34,
+                      [c[0] for c in COLUMNS], aligns, rows, aligns, 9)
+            pg.save()
+
+        # Disclosures
+        pg = pdf_frame(pdf, "Important Information", ctx)
+        pg.text(textwrap.fill(DISCLOSURE, 115), 0.9, 1.7, 14, GREY, linespacing=1.6)
+        pg.save()
+
+
+# ---------- PowerPoint (fills the template's placeholders with native, editable content) ----------
+TEMPLATE = BASE / "templates" / "UO_Capital_Template.pptx"
+
+
+def rgb(hex_color):
+    return RGBColor.from_string(hex_color.lstrip("#"))
+
+
+def style_cell(cell, text, fill, color, bold, align, size=10):
+    cell.fill.solid()
+    cell.fill.fore_color.rgb = rgb(fill)
+    cell.margin_left = cell.margin_right = Inches(0.06)
+    cell.margin_top = cell.margin_bottom = Inches(0.03)
+    cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+    p = cell.text_frame.paragraphs[0]
+    p.alignment = align
+    run = p.add_run()
+    run.text = str(text)
+    f = run.font
+    f.size, f.bold = Pt(size), bold
+    f.color.rgb = rgb(color)
+
+
+def new_slide(prs, layout, title, ctx):
+    s = prs.slides.add_slide(ctx["layouts"][layout])
+    if s.shapes.title is not None:
+        s.shapes.title.text = title
+    for ph in s.placeholders:
+        if ph.placeholder_format.idx == 20:
+            ph.text = f"{ctx['name']}  |  As of {ctx['as_of_label']}"
+    return s
+
+
+def ph(slide, idx):
+    return next(p for p in slide.placeholders if p.placeholder_format.idx == idx)
+
+
+def insert_table(placeholder, rows, cols, widths, row_h):
+    frame = placeholder.insert_table(rows, cols)
+    tbl = frame.table
+    tbl.first_row, tbl.horz_banding = True, False
+    for j, w in enumerate(widths):
+        tbl.columns[j].width = Inches(w)
+    for row in tbl.rows:
+        row.height = Inches(row_h)
+    frame.width, frame.height = Inches(sum(widths)), Inches(row_h * rows)
+    return tbl
+
+
+# ---------- Native chart helpers ----------
+def chart_title(chart, text):
+    chart.has_title = True
+    tf = chart.chart_title.text_frame
+    tf.text = text
+    font = tf.paragraphs[0].runs[0].font
+    font.size, font.bold = Pt(12), True
+    font.color.rgb = rgb(NAVY)
+
+
+def style_axes_native(chart, number_format):
+    va, ca = chart.value_axis, chart.category_axis
+    va.has_major_gridlines = True
+    va.major_gridlines.format.line.color.rgb = rgb("#E4E7EB")
+    va.format.line.fill.background()
+    va.tick_labels.number_format = number_format
+    va.tick_labels.number_format_is_linked = False
+    ca.format.line.color.rgb = rgb("#B8C2CC")
+    for axis in (va, ca):
+        axis.tick_labels.font.size = Pt(9)
+        axis.tick_labels.font.color.rgb = rgb(GREY)
+
+
+def legend(chart, position=XL_LEGEND_POSITION.BOTTOM, size=10):
+    chart.has_legend = True
+    chart.legend.position = position
+    chart.legend.include_in_layout = False
+    chart.legend.font.size = Pt(size)
+    chart.legend.font.color.rgb = rgb(INK)
+
+
+def fix_layout(element, x, y, w, h, inner=False):
+    """Pin a chart part (plot area or legend) to a fixed position, as fractions of the chart,
+    so PowerPoint does not reflow it."""
+    layout = element.find(qn("c:layout"))
+    if layout is None:
+        layout = etree.SubElement(element, qn("c:layout"))
+        element.insert(0, layout)
+    for child in list(layout):
+        layout.remove(child)
+    manual = etree.SubElement(layout, qn("c:manualLayout"))
+    if inner:
+        etree.SubElement(manual, qn("c:layoutTarget")).set("val", "inner")
+    for tag, val in (("xMode", "edge"), ("yMode", "edge"), ("x", x), ("y", y), ("w", w), ("h", h)):
+        etree.SubElement(manual, qn(f"c:{tag}")).set("val", str(val))
+
+
+def native_donut(placeholder, weights, title, legend_right=True):
+    colors = [PALETTE[i % len(PALETTE)] for i, v in enumerate(weights) if v > 0]  # fixed per category
+    weights = weights[weights > 0]
+    data = CategoryChartData(number_format="0.0%")
+    labels = [f"{k}   {v:.1%}" for k, v in weights.items()]
+    data.categories = labels
+    data.add_series(title, [float(v) for v in weights.values])
+    width_in = placeholder.width / 914400
+    chart = placeholder.insert_chart(XL_CHART_TYPE.DOUGHNUT, data).chart
+    chart_title(chart, title)
+    plot = chart.plots[0]
+    plot.vary_by_categories = True
+    plot._element.find(qn("c:holeSize")).set("val", "62")
+    for i, point in enumerate(plot.series[0].points):
+        point.format.fill.solid()
+        point.format.fill.fore_color.rgb = rgb(colors[i])
+        point.format.line.color.rgb = rgb("#FFFFFF")
+        point.format.line.width = Pt(1.5)
+
+    # Fixed layout: donut and legend always land in the same place, whatever the labels
+    plot_area = chart._chartSpace.chart.plotArea
+    if legend_right:
+        legend(chart, XL_LEGEND_POSITION.RIGHT, 11)
+        fix_layout(plot_area, 0.02, 0.14, 0.56, 0.78, inner=True)
+        # Size the legend to its labels: one entry per line, centred beside the donut
+        longest = max(len(label) for label in labels)
+        w = min(0.40, (longest * 0.075 + 0.45) / width_in)
+        h = min(0.78, len(weights) * 0.075)
+        fix_layout(chart.legend._element, 0.60, round(0.53 - h / 2, 3), round(w, 3), round(h, 3))
+    else:
+        legend(chart, XL_LEGEND_POSITION.BOTTOM, 11)
+        fix_layout(plot_area, 0.10, 0.10, 0.80, 0.66, inner=True)
+        fix_layout(chart.legend._element, 0.05, 0.80, 0.90, 0.18)
+
+
+def native_columns(placeholder, values, title, number_format):
+    data = CategoryChartData(number_format=number_format)
+    data.categories = [str(i) for i in values.index]
+    data.add_series(title, [float(v) for v in values.values])
+    chart = placeholder.insert_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, data).chart
+    chart_title(chart, title)
+    chart.has_legend = False
+    plot = chart.plots[0]
+    plot.gap_width = 60
+    plot.has_data_labels = True
+    labels = plot.data_labels
+    labels.number_format, labels.number_format_is_linked = number_format, False
+    labels.position = XL_LABEL_POSITION.OUTSIDE_END
+    labels.font.size = Pt(9)
+    labels.font.color.rgb = rgb(GREY)
+    series = plot.series[0]
+    series.format.fill.solid()
+    series.format.fill.fore_color.rgb = rgb(NAVY)
+    style_axes_native(chart, number_format)
+
+
+def native_growth(placeholder, p, bench):
+    start = (p.month_end.iloc[0] - pd.offsets.MonthEnd(1)).date()
+    data = CategoryChartData(number_format="$#,##0")
+    data.categories = [start] + [d.date() for d in p.month_end]
+    lows = []
+    for col, label in [("portfolio_return", "Portfolio"), ("benchmark_return", bench)]:
+        values = [10000.0] + list(10000 * (1 + p[col]).cumprod())
+        lows.append(min(values))
+        data.add_series(label, values)
+    chart = placeholder.insert_chart(XL_CHART_TYPE.LINE, data).chart
+    chart_title(chart, "Growth of $10,000 Since Inception")
+    legend(chart, XL_LEGEND_POSITION.TOP, 9)
+    for series, color in zip(chart.plots[0].series, (NAVY, GOLD)):
+        series.smooth = False
+        series.marker.style = XL_MARKER_STYLE.NONE
+        series.format.line.color.rgb = rgb(color)
+        series.format.line.width = Pt(1.75)
+    style_axes_native(chart, "$#,##0")
+    chart.value_axis.minimum_scale = float(np.floor(min(lows) / 1000) * 1000)
+    ca = chart.category_axis
+    ca.tick_labels.number_format, ca.tick_labels.number_format_is_linked = "yyyy", False
+    ax = ca._element  # date axis: one label per year
+    ax.find(qn("c:baseTimeUnit")).set("val", "months")
+    for tag, val in (("c:majorUnit", "1"), ("c:majorTimeUnit", "years")):
+        etree.SubElement(ax, qn(tag)).set("val", val)
+
+
+def native_calendar(placeholder, p, bench):
+    cols = ["portfolio_return", "benchmark_return"]
+    yearly = p.groupby(p.month_end.dt.year)[cols].agg(lambda s: (1 + s).prod() - 1).tail(8)
+    labels = [str(y) for y in yearly.index]
+    if p.month_end.iloc[-1].month != 12:
+        labels[-1] += " YTD"
+    data = CategoryChartData(number_format="0.0%")
+    data.categories = labels
+    data.add_series("Portfolio", [float(v) for v in yearly.portfolio_return])
+    data.add_series(bench, [float(v) for v in yearly.benchmark_return])
+    chart = placeholder.insert_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, data).chart
+    chart_title(chart, "Calendar Year Returns")
+    legend(chart, XL_LEGEND_POSITION.TOP, 9)
+    plot = chart.plots[0]
+    plot.gap_width, plot.overlap = 70, -10
+    for series, color in zip(plot.series, (NAVY, GOLD)):
+        series.format.fill.solid()
+        series.format.fill.fore_color.rgb = rgb(color)
+        series.invert_if_negative = False
+    style_axes_native(chart, "0%")
+    chart.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
+
+
+# ---------- Slides ----------
+def cover_slide(prs, ctx):
+    s = prs.slides.add_slide(ctx["layouts"]["UO Cover"])
+    s.shapes.title.text = "Portfolio Review"
+    ph(s, 1).text = ctx["name"]
+    ph(s, 10).text = f"Prepared for {ctx['client']}"
+    ph(s, 11).text = f"As of {ctx['as_of_label']}"
+
+
+def summary_slide(prs, h, ctx, views):
+    s = new_slide(prs, "UO Summary", "Portfolio Summary", ctx)
+    metrics = summary_metrics(h, ctx["as_of"])
+    tbl = insert_table(ph(s, 10), 4, 3, [2.45, 2.45, 2.45], 1.35)
+    tbl.first_row = False
+    for i, (label, value) in enumerate(metrics):
+        cell = tbl.cell(*divmod(i, 3))
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = rgb(LIGHT)
+        cell.margin_left = Inches(0.22)
+        cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+        tf = cell.text_frame
+        for k, (text, size, color) in enumerate([(label.upper(), 9, GREY), (value, 19, NAVY)]):
+            para = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+            run = para.add_run()
+            run.text = text
+            run.font.size, run.font.bold = Pt(size), True
+            run.font.color.rgb = rgb(color)
+    native_donut(ph(s, 11), views["asset_class"], "Asset Class", legend_right=False)
+
+
+def performance_slide(prs, pv, ctx):
+    s = new_slide(prs, "UO Table and Two Charts", "Performance", ctx)
+    ph(s, 12).text = pv["subtitle"]
+    ph(s, 14).text = PERF_NOTE
+    tbl = insert_table(ph(s, 10), 4, len(PERIODS) + 1, [3.0] + [1.15] * len(PERIODS), 0.37)
+    style_cell(tbl.cell(0, 0), "Period", NAVY, "#FFFFFF", True, PP_ALIGN.LEFT, 11)
+    for j, period in enumerate(PERIODS, start=1):
+        style_cell(tbl.cell(0, j), period, NAVY, "#FFFFFF", True, PP_ALIGN.CENTER, 11)
+    for i, (label, vals) in enumerate(pv["rows"], start=1):
+        fill = LIGHT if i % 2 == 0 else "#FFFFFF"
+        style_cell(tbl.cell(i, 0), label, fill, INK, i != 2, PP_ALIGN.LEFT, 11)
+        for j, period in enumerate(PERIODS, start=1):
+            v = vals[period]
+            style_cell(tbl.cell(i, j), fmt_pct(v), fill, perf_cell_color(label, v),
+                       i != 2, PP_ALIGN.CENTER, 11)
+    native_growth(ph(s, 11), pv["p"], pv["bench"])
+    native_calendar(ph(s, 13), pv["p"], pv["bench"])
+
+
+def composition_slide(prs, ctx, views):
+    s = new_slide(prs, "UO Two Charts", "Portfolio Composition", ctx)
+    native_donut(ph(s, 10), views["sector"], "Sector")
+    native_donut(ph(s, 11), views["rating"], "Credit Quality")
+
+
+def maturity_slide(prs, ctx, views):
+    s = new_slide(prs, "UO Two Charts", "Maturity & Duration Profile", ctx)
+    native_columns(ph(s, 10), views["maturity"], "Maturity Distribution (% of market value)", "0.0%")
+    native_columns(ph(s, 11), views["duration"], "Contribution to Effective Duration (years)", "0.00")
+
+
+def holdings_slides(prs, h, ctx):
+    widths = [c[1] for c in COLUMNS]
+    for title, chunk in holdings_chunks(h):
+        s = new_slide(prs, "UO Table", title, ctx)
+        tbl = insert_table(ph(s, 10), len(chunk) + 1, len(COLUMNS), widths, 0.33)
+        for j, (head, _, _, align) in enumerate(COLUMNS):
+            style_cell(tbl.cell(0, j), head, NAVY, "#FFFFFF", True, align, 9)
+        for i, r in enumerate(chunk.itertuples(index=False), start=1):
+            fill = LIGHT if i % 2 == 0 else "#FFFFFF"
+            for j, (_, _, fmt, align) in enumerate(COLUMNS):
+                style_cell(tbl.cell(i, j), fmt(r), fill, INK, False, align, 9)
+
+
+def disclosures_slide(prs, ctx):
+    s = new_slide(prs, "UO Text", "Important Information", ctx)
+    ph(s, 10).text = DISCLOSURE
+
+
+def build_pptx(path, h, pv, views, ctx):
+    if not TEMPLATE.exists():
+        import make_template
+        make_template.build()
+    prs = Presentation(TEMPLATE)
+    ctx = dict(ctx, layouts={layout.name: layout for layout in prs.slide_layouts})
+    cover_slide(prs, ctx)
+    summary_slide(prs, h, ctx, views)
+    if pv:
+        performance_slide(prs, pv, ctx)
+    composition_slide(prs, ctx, views)
+    maturity_slide(prs, ctx, views)
+    holdings_slides(prs, h, ctx)
+    disclosures_slide(prs, ctx)
+    prs.save(path)
+
+
+# ---------- Build ----------
+def build_portfolio(df, perf, pid, cfg):
+    as_of = pd.Timestamp(cfg["as_of"])
+    h = df[(df.portfolio_id == pid) & (df.maturity > as_of)].copy()
+    ctx = {"name": PORTFOLIO_NAMES.get(pid, pid), "client": cfg["client"],
+           "as_of": as_of, "as_of_label": nice_date(as_of), "page": 0}
+
+    h["rating_group"] = h.rating.str.rstrip("+-")
+    h["sector_group"] = np.where(
+        h.asset_class == "Muni",
+        np.where(h.sector.str.startswith("Revenue"), "Muni Revenue", "Muni GO"),
+        h.sector)
+    years = (h.maturity - as_of).dt.days / 365.25
+    h["maturity_bucket"] = pd.cut(years, MAT_BINS, labels=MAT_LABELS)
+    mv = h.market_value.sum()
+    dur_contrib = (h.effective_duration * h.market_value / mv).groupby(h.asset_class).sum()
+
+    views = {
+        "asset_class": weights_by(h, "asset_class"),
+        "sector": weights_by(h, "sector_group"),
+        "rating": weights_by(h, "rating_group", RATING_ORDER),
+        "maturity": weights_by(h, "maturity_bucket", MAT_LABELS),
+        "duration": dur_contrib,
+    }
+    pv = perf_view(perf, pid, as_of)
+
+    stem = cfg["out_dir"] / f"UO_Capital_{pid}_{as_of:%m-%d-%y}"
+    if cfg["format"] in ("pptx", "both"):
+        build_pptx(stem.with_suffix(".pptx"), h, pv, views, ctx)
+        print(f"   ✓ PowerPoint: {stem.with_suffix('.pptx').relative_to(BASE)}")
+    if cfg["format"] in ("pdf", "both"):
+        build_pdf(stem.with_suffix(".pdf"), h, pv, views, ctx)
+        print(f"   ✓ PDF:        {stem.with_suffix('.pdf').relative_to(BASE)}")
+
+
+def load_data(src):
+    df = pd.read_csv(src, parse_dates=["maturity", "call_date"])
+    perf_path = src.parent / "performance.csv"
+    perf = pd.read_csv(perf_path, parse_dates=["month_end"]) if perf_path.exists() else None
+    return df, perf
+
+
+def main():
+    banner()
+    src = pick_holdings_file()
+    df, perf = load_data(src)
+    if perf is None:
+        print("   (No performance.csv found next to the holdings file, so the performance page "
+              "is skipped. Run `python generate_data.py` to create one.)\n")
+
+    cfg = get_settings(df)
+    cfg["out_dir"].mkdir(parents=True, exist_ok=True)
+
+    print()
+    for pid in cfg["portfolios"]:
+        print(f"Building {PORTFOLIO_NAMES.get(pid, pid)}...")
+        build_portfolio(df, perf, pid, cfg)
+
+    print(f"\nDone. {len(cfg['portfolios'])} report(s) saved to {cfg['out_dir'].relative_to(BASE)}/")
+    if sys.platform == "darwin" and menu(
+            "Open the folder now?", [("Yes, open it", True), ("No, I'm done", False)], back=False):
+        subprocess.run(["open", str(cfg["out_dir"])])
+
+
+if __name__ == "__main__":
+    main()
