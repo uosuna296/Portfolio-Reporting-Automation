@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-03-02,2026-03-03,SHORT_DUR,Sell,SD029,Corporate,Maplewood Retail Holdings,4.5,2029-10-15,BBB,500000,101.487,4.053,507435.0,8530.22,515965.22,100.343,5720.0
+2026-03-02,2026-03-03,SHORT_DUR,Sell,SD024,Muni,Oakcrest Housing Finance Agency,4.0,2028-04-01,A,500000,102.919,2.551,514595.0,8351.65,522946.65,101.719,6000.0
+2026-03-02,2026-03-03,SHORT_DUR,Buy,SD045,Muni,Stonefield Unified School District,5.0,2029-11-15,A+,250000,108.716,2.52,271790.0,3694.75,-275484.75,108.716,
+2026-03-02,2026-03-03,SHORT_DUR,Buy,SD046,Corporate,Willowwood Technologies Inc,4.125,2030-05-15,BBB,1500000,100.106,4.096,1501590.0,18289.02,-1519879.02,100.106,

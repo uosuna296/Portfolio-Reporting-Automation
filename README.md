@@ -9,6 +9,9 @@ This is a from-scratch rebuild of a reporting tool I built and use in production
 ## What it does
 
 - **Interactive menu** – pick the as-of date, portfolios, output format and client name with arrow keys; go back at any step
+- **Bond market calendar** – as-of dates must be SIFMA US bond market business days (holidays like Veterans Day are rejected with the prior business day suggested)
+- **Daily holdings archive** – one holdings file per strategy per SIFMA business day: `data/holdings/Long Duration/2026/12/Holdings. Long Duration. 12.11.26.csv`; pick any as-of date and the report uses that day's file
+- **Organized output** – reports are filed by strategy, year and month: `output/Long Duration/2026/12/UO Capital. Long Duration. 12.11.26.pdf`
 - **Portfolio analytics** – market and par value, book yield, yield to worst, modified and effective duration (call-adjusted), average maturity and credit quality, coupon and yield income
 - **Performance** – MTD, QTD, YTD, 1/3/5/10-year and since-inception returns vs. a benchmark, growth of $10,000, calendar-year returns
 - **Composition** – asset class, sector, credit quality, maturity distribution and contribution to duration
@@ -50,22 +53,23 @@ Building Intermediate Duration Fixed Income...
 ## How it works
 
 ```
-data/sample_portfolios.csv ─┐
-data/performance.csv ───────┼─► analytics ─┬─► PowerPoint (template placeholders + native charts)
+data/holdings/<strategy>/… ─┐
+data/Performance History ──┼─► analytics ─┬─► PowerPoint (template placeholders + native charts)
 templates/UO_Capital_…pptx ─┘              └─► PDF (matplotlib)
 ```
 
 | File | Purpose |
 |---|---|
 | `build_reports.py` | Menu, analytics, PowerPoint and PDF builders |
-| `generate_data.py` | Creates the mock portfolios (130 munis, corporates and Treasuries) and monthly return history; prices and durations come from a Treasury curve plus spreads |
+| `generate_data.py` | Simulates each strategy day by day over SIFMA business days (rates and spreads move, bonds are repriced, mature and are traded monthly) and writes the daily holdings archive plus the monthly performance history |
+| `bond_calendar.py` | SIFMA business-day calendar (pandas_market_calendars) and dated folders |
 | `make_template.py` | Builds the branded PowerPoint template: theme colors, slide master, and named layouts |
 | `templates/` | The template the decks are built on — restyle it in PowerPoint (View → Slide Master) and every report follows |
-| `data/` | Sample holdings and performance |
+| `data/` | `holdings/<strategy>/YYYY/MM/` daily holdings files and `Performance History.csv` |
 
 ## Built with
 
-Python · pandas · NumPy · matplotlib · python-pptx · questionary
+Python · pandas · NumPy · matplotlib · python-pptx · questionary · pandas_market_calendars
 
 ## Roadmap
 

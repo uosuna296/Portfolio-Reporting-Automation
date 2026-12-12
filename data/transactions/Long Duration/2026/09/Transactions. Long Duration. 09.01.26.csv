@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-09-01,2026-09-02,LONG_DUR,Sell,LD013,Muni,City of Riverbrook,4.0,2050-02-15,AA-,750000,101.891,3.192,764182.5,1385.87,765568.37,101.364,3952.5
+2026-09-01,2026-09-02,LONG_DUR,Sell,LD051,Corporate,Lakefield Retail Holdings,4.375,2039-06-01,A,1500000,96.242,4.771,1443630.0,16495.9,1460125.9,99.391,-47235.0
+2026-09-01,2026-09-02,LONG_DUR,Buy,LD062,Muni,Westhaven Unified School District,5.0,2048-09-01,AA,750000,103.503,3.178,776272.5,0.0,-776272.5,103.503,
+2026-09-01,2026-09-02,LONG_DUR,Buy,LD063,Corporate,Hawkcrest Retail Holdings,5.0,2044-03-15,A+,750000,99.368,5.055,745260.0,17323.37,-762583.37,99.368,

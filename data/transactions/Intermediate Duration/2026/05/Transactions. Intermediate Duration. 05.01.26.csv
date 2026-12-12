@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-05-01,2026-05-04,MED_DUR,Sell,MD007,Treasury,US Treasury Note,3.625,2031-04-15,AA+,1000000,100.441,3.527,1004410.0,1584.7,1005994.7,99.458,9830.0
+2026-05-01,2026-05-04,MED_DUR,Sell,MD049,Corporate,Lakevale Health Systems,4.375,2033-01-01,A+,250000,100.286,4.324,250715.0,3625.69,254340.69,100.32,-85.0
+2026-05-01,2026-05-04,MED_DUR,Buy,MD054,Treasury,US Treasury Note,3.875,2035-07-01,AA+,2000000,99.893,3.888,1997860.0,25690.61,-2023550.61,99.893,
+2026-05-01,2026-05-04,MED_DUR,Buy,MD055,Corporate,Ashton Consumer Brands,4.625,2036-06-01,A-,500000,100.418,4.572,502090.0,9593.06,-511683.06,100.418,

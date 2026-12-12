@@ -14,14 +14,18 @@ stays editable and new slides can use the same layouts.
 The PDF is drawn directly with matplotlib, so no other software is needed.
 """
 import io
+import re
 import subprocess
 import sys
 import textwrap
 from datetime import date, datetime
 from pathlib import Path
 
+from bond_calendar import closed_reason, dated_folder, is_business_day, previous_business_day
+
 import matplotlib
 matplotlib.use("Agg")
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -55,6 +59,11 @@ PORTFOLIO_NAMES = {
     "SHORT_DUR": "Short Duration Fixed Income",
     "MED_DUR": "Intermediate Duration Fixed Income",
     "LONG_DUR": "Long Duration Fixed Income",
+}
+STRATEGY_FOLDERS = {  # reports are filed as output/<strategy>/<YYYY>/<MM>/
+    "SHORT_DUR": "Short Duration",
+    "MED_DUR": "Intermediate Duration",
+    "LONG_DUR": "Long Duration",
 }
 
 RATING_SCALE = ["AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-"]
@@ -121,12 +130,23 @@ def parse_date(text):
     raise ValueError(text)
 
 
+AVAILABLE_DATES = set()   # filled from the holdings files at start-up
+
+
 def valid_date(text):
+    """Accept only SIFMA US bond market business days that have holdings files."""
     try:
-        parse_date(text)
-        return True
+        d = parse_date(text)
     except ValueError:
         return "Please type the date as MM/DD/YY (for example 12/31/26), or b to go back"
+    if not is_business_day(d):
+        prior = previous_business_day(d)
+        return (f"{d:%m/%d/%y} is {closed_reason(d)}, not a SIFMA business day. "
+                f"Try {prior:%m/%d/%y} (the prior business day)")
+    if AVAILABLE_DATES and d not in AVAILABLE_DATES:
+        return (f"No holdings files for {d:%m/%d/%y}. Holdings run from "
+                f"{min(AVAILABLE_DATES):%m/%d/%y} to {max(AVAILABLE_DATES):%m/%d/%y}")
+    return True
 
 
 def menu(message, choices, default=None, back=True):
@@ -163,31 +183,101 @@ def banner():
     print("   Tips:  Enter keeps the value shown  |  ← Back or b goes back  |  Ctrl+C quits\n")
 
 
-def pick_holdings_file():
-    files = sorted(f for f in list(BASE.glob("*.csv")) + list((BASE / "data").glob("*.csv"))
-                   if not f.name.startswith("performance"))
+# ---------- Holdings files: data/holdings/<strategy>/YYYY/MM/Holdings. <strategy>. MM.DD.YY.csv ----------
+HOLDINGS = BASE / "data" / "holdings"
+FILE_DATE = re.compile(r"(\d\d\.\d\d\.\d\d)\.csv$")
+
+
+def holdings_index():
+    """{portfolio_id: {date: path}} for every daily holdings file on disk."""
+    index = {}
+    for pid, folder in STRATEGY_FOLDERS.items():
+        files = {}
+        for f in (HOLDINGS / folder).rglob("Holdings. *.csv"):
+            m = FILE_DATE.search(f.name)
+            if m:
+                files[datetime.strptime(m.group(1), "%m.%d.%y").date()] = f
+        if files:
+            index[pid] = files
+    if not index:
+        raise SystemExit("No holdings files found. Run `python generate_data.py` first.")
+    return index
+
+
+def load_holdings(index, pid, as_of):
+    """Holdings for as_of, or the latest file before it (with a note) if that day's file is missing."""
+    files = index.get(pid, {})
+    dates = [d for d in files if d <= as_of]
+    if not dates:
+        return None
+    d = max(dates)
+    if d != as_of:
+        print(f"   ! No {STRATEGY_FOLDERS[pid]} holdings for {as_of:%m/%d/%y}; using {d:%m/%d/%y}.")
+    return pd.read_csv(files[d], parse_dates=["maturity", "call_date"])
+
+
+TRANSACTIONS = BASE / "data" / "transactions"
+
+
+def load_transactions(pid):
+    """All trades for a strategy from data/transactions/<strategy>/YYYY/MM/Transactions. ... .csv"""
+    files = sorted((TRANSACTIONS / STRATEGY_FOLDERS.get(pid, pid)).rglob("Transactions. *.csv"))
     if not files:
-        raise SystemExit("No holdings CSV found. Run `python generate_data.py` first.")
-    if len(files) == 1:
-        print(f"   Using holdings file: {files[0].relative_to(BASE)}\n")
-        return files[0]
-    choice = menu("Which holdings file should I use?",
-                  [(str(f.relative_to(BASE)), str(f.relative_to(BASE))) for f in files], back=False)
-    return BASE / choice
+        return None
+    return pd.concat([pd.read_csv(f, parse_dates=["trade_date", "settle_date", "maturity"]) for f in files],
+                     ignore_index=True).sort_values(["trade_date", "type", "security_id"])
+
+
+def gains_and_trades(pid, as_of, h):
+    """Unrealized G/L from the holdings, realized G/L for the tax year and last 3 months, and those trades."""
+    as_of = pd.Timestamp(as_of)
+    q_start = as_of - pd.DateOffset(months=3) + pd.Timedelta(days=1)      # trailing 3 months
+    y_start = pd.Timestamp(as_of.year, 1, 1)
+    tx = load_transactions(pid)
+    tx = tx[tx.trade_date <= as_of] if tx is not None else None
+    gl = lambda df: float(df.realized_gain_loss.fillna(0).sum()) if df is not None else None
+    return {
+        "q_start": q_start, "y_start": y_start, "tax_year": as_of.year,
+        "unrealized": float(h.unrealized_gain_loss.sum()) if "unrealized_gain_loss" in h else None,
+        "realized_ytd": gl(tx[tx.trade_date >= y_start]) if tx is not None else None,
+        "realized_qtd": gl(tx[tx.trade_date >= q_start]) if tx is not None else None,
+        "trades_qtd": tx[tx.trade_date >= q_start] if tx is not None else None,
+    }
+
+
+def money(v, signed=False):
+    """$1,234 / ($1,234); signed adds + for gains."""
+    if v is None or pd.isna(v):
+        return "—"
+    s = f"${abs(v):,.0f}"
+    return f"({s})" if v < 0 else (f"+{s}" if signed and v > 0 else s)
+
+
+def gl_color(v):
+    return INK if v is None or pd.isna(v) or abs(v) < 0.5 else (GREEN if v > 0 else RED)
+
+
+def load_performance():
+    for name in ("Performance History.csv", "performance.csv"):
+        path = BASE / "data" / name
+        if path.exists():
+            return pd.read_csv(path, parse_dates=["month_end"])
+    return None
 
 
 FORMATS = [("PowerPoint and PDF", "both"), ("PowerPoint only", "pptx"), ("PDF only", "pdf")]
 
 
-def get_settings(df):
+def get_settings(ports):
     """Step-by-step questions. Every step after the first can go back to the one before."""
-    ports = sorted(df.portfolio_id.unique())
     port_choices = [("All portfolios", "all")] + [(PORTFOLIO_NAMES.get(p, p), p) for p in ports]
-    a = {"as_of": date.today().strftime("%m/%d/%y"), "portfolio": "all", "format": "both",
+    default_day = max(d for d in AVAILABLE_DATES if d <= previous_business_day()) if any(
+        d <= previous_business_day() for d in AVAILABLE_DATES) else max(AVAILABLE_DATES)
+    a = {"as_of": default_day.strftime("%m/%d/%y"), "portfolio": "all", "format": "both",
          "client": "Sample Client", "out_dir": "output"}
 
     def step_date():
-        return typed("As-of date? Enter keeps it, or type MM/DD/YY:", a["as_of"], valid_date,
+        return typed("As-of date (SIFMA business day)? Enter keeps it, or type MM/DD/YY:", a["as_of"], valid_date,
                      back=False)
 
     def step_portfolio():
@@ -211,7 +301,7 @@ def get_settings(df):
         print(f"     Portfolios:  {', '.join(PORTFOLIO_NAMES.get(p, p) for p in chosen)}")
         print(f"     Format:      {dict((v, k) for k, v in FORMATS)[a['format']]}")
         print(f"     Client:      {a['client']}")
-        print(f"     Folder:      {a['out_dir']}\n")
+        print(f"     Saved to:    {a['out_dir']}/<strategy>/{parse_date(a['as_of']):%Y/%m}/\n")
         choice = menu("Build these reports now?",
                       [("Yes, build them", "build"), ("Cancel and quit", "quit")], back=True)
         if choice == "quit":
@@ -239,7 +329,7 @@ def get_settings(df):
 
 
 # ---------- Analytics ----------
-def summary_metrics(h, as_of):
+def summary_metrics(h, as_of, gl=None):
     mv = h.market_value.sum()
     w = h.market_value / mv
 
@@ -262,7 +352,11 @@ def summary_metrics(h, as_of):
         ("Effective Duration", f"{wavg('effective_duration'):.2f} yrs"),
         ("Annual Coupon Income", f"${(h.par * h.coupon / 100).sum():,.0f}"),
         ("Est. Annual Yield Income", f"${(h.market_value * h.market_yield / 100).sum():,.0f}"),
-    ]
+    ] + ([] if not gl else [
+        ("Unrealized Gain/Loss", money(gl["unrealized"], True), gl_color(gl["unrealized"])),
+        (f"Realized G/L · {gl['tax_year']} Tax Year", money(gl["realized_ytd"], True), gl_color(gl["realized_ytd"])),
+        ("Realized G/L · Last 3 Months", money(gl["realized_qtd"], True), gl_color(gl["realized_qtd"])),
+    ])
 
 
 def weights_by(h, col, order=None, top=7):
@@ -352,7 +446,11 @@ def growth_chart(p, bench_name):
         ax.plot(dates, [10000] + list(10000 * (1 + p[col]).cumprod()),
                 color=color, linewidth=1.8, label=label)
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"${v:,.0f}"))
-    ax.legend(frameon=False, fontsize=8, loc="upper left")
+    months = len(dates)
+    ax.xaxis.set_major_locator(mdates.MonthLocator(interval=max(1, -(-months // 30))))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %y"))       # e.g. "Sep 19"
+    ax.tick_params(axis="x", labelrotation=90)
+    ax.legend(frameon=False, fontsize=8, loc="best")
     style_axes(ax, "Growth of $10,000 Since Inception")
     fig.tight_layout()
     return to_png(fig)
@@ -421,12 +519,53 @@ def holdings_chunks(h):
         yield title, chunk
 
 
+TXN_COLUMNS = [  # header, width (in), alignment
+    ("Trade Date", 0.85, PP_ALIGN.LEFT), ("Settle", 0.8, PP_ALIGN.LEFT), ("Type", 0.75, PP_ALIGN.LEFT),
+    ("Security", 2.4, PP_ALIGN.LEFT), ("Coupon", 0.6, PP_ALIGN.RIGHT), ("Maturity", 0.85, PP_ALIGN.RIGHT),
+    ("Par", 1.0, PP_ALIGN.RIGHT), ("Price", 0.7, PP_ALIGN.RIGHT), ("Principal", 1.05, PP_ALIGN.RIGHT),
+    ("Accrued", 0.8, PP_ALIGN.RIGHT), ("Net Amount", 1.1, PP_ALIGN.RIGHT), ("Realized G/L", 1.05, PP_ALIGN.RIGHT),
+]
+TXN_ROWS_PER_PAGE = 14
+
+
+def transaction_pages(gl, as_of):
+    """Yields (title, rows) pages; rows are lists of (text, color, bold) cells, with a totals row last."""
+    period = f"{gl['q_start']:%m/%d}–{pd.Timestamp(as_of):%m/%d/%y}"
+    tx = gl["trades_qtd"]
+    if tx is None or tx.empty:
+        yield f"Transactions · Last 3 Months · {period}", [[("No buys, sales or maturities in the last 3 months", GREY, False)]
+                                               + [("", INK, False)] * (len(TXN_COLUMNS) - 1)]
+        return
+    rows = []
+    for r in tx.itertuples(index=False):
+        g = r.realized_gain_loss
+        rows.append([(f"{r.trade_date:%m/%d/%y}", INK, False), (f"{r.settle_date:%m/%d/%y}", INK, False),
+                     (r.type, INK, r.type != "Buy"), (r.issuer, INK, False), (f"{r.coupon:.3f}", INK, False),
+                     (f"{r.maturity:%m/%d/%Y}", INK, False), (f"{r.par:,.0f}", INK, False),
+                     (f"{r.price:.3f}", INK, False), (money(r.principal), INK, False),
+                     (money(r.accrued), INK, False), (money(r.net_amount), INK, False),
+                     ("—" if pd.isna(g) else money(g, True), gl_color(g), not pd.isna(g))])
+    buys, sells = (tx.type == "Buy").sum(), (tx.type != "Buy").sum()
+    total = [(f"Total · {buys} buys · {sells} sales/maturities", NAVY, True)] + [("", INK, False)] * 9 + \
+            [(money(tx.net_amount.sum()), NAVY, True),
+             (money(tx.realized_gain_loss.fillna(0).sum(), True), gl_color(tx.realized_gain_loss.sum()), True)]
+    pages = -(-(len(rows) + 1) // TXN_ROWS_PER_PAGE)          # +1 leaves room for the totals row
+    size = -(-len(rows) // pages)                               # spread trades evenly across pages
+    chunks = [rows[i:i + size] for i in range(0, len(rows), size)]
+    for n, chunk in enumerate(chunks):
+        page = f" ({n + 1}/{len(chunks)})" if len(chunks) > 1 else ""
+        yield f"Transactions · Last 3 Months · {period}{page}", chunk + ([total] if n == len(chunks) - 1 else [])
+
+
 DISCLOSURE = (
     f"{FIRM} is a fictional firm created for a demonstration project. All issuers, "
     "holdings, benchmarks and figures in this report are illustrative and do not represent "
     "any real portfolio, client, index or security. Performance is hypothetical and shown "
     "gross of fees. Market values reflect clean prices and exclude accrued interest. Yields "
     "and durations are market-value weighted. Income figures are annualized estimates. "
+    "Cost basis is the clean purchase price, not adjusted for premium or discount amortization. "
+    "Realized gains and losses are shown for the current tax year (calendar year to date) and the "
+    "last 3 months; gain and loss figures are estimates and not tax advice. "
     "This report is not investment advice."
 )
 
@@ -526,13 +665,16 @@ def build_pdf(path, h, pv, views, ctx):
 
         # Summary
         pg = pdf_frame(pdf, "Portfolio Summary", ctx)
-        for i, (label, value) in enumerate(summary_metrics(h, ctx["as_of"])):
+        metrics = summary_metrics(h, ctx["as_of"], ctx.get("gl"))
+        rows_n = -(-len(metrics) // 3)
+        pitch = 5.5 / rows_n
+        for i, (label, value, *color) in enumerate(metrics):
             r, c = divmod(i, 3)
-            left, top = 0.45 + c * 2.45, 1.3 + r * 1.38
-            pg.rect(left, top, 2.33, 1.25, LIGHT)
-            pg.rect(left, top, 0.07, 1.25, GOLD)
-            pg.text(label.upper(), left + 0.3, top + 0.22, 9, GREY, True)
-            pg.text(value, left + 0.3, top + 0.6, 19, NAVY, True)
+            left, top = 0.45 + c * 2.45, 1.3 + r * pitch
+            pg.rect(left, top, 2.33, pitch - 0.1, LIGHT)
+            pg.rect(left, top, 0.07, pitch - 0.1, GOLD)
+            pg.text(label.upper(), left + 0.3, top + 0.18, 8.5, GREY, True)
+            pg.text(value, left + 0.3, top + 0.48, 17 if rows_n > 4 else 19, color[0] if color else NAVY, True)
         pg.image(charts["asset_class"], 8.4, 1.25, height=5.6)
         pg.save()
 
@@ -574,6 +716,15 @@ def build_pdf(path, h, pv, views, ctx):
             pdf_table(pg, 0.6, 1.25, [c[1] for c in COLUMNS], 0.34,
                       [c[0] for c in COLUMNS], aligns, rows, aligns, 9)
             pg.save()
+
+        # Transactions
+        if ctx.get("gl"):
+            widths = [c[1] for c in TXN_COLUMNS]
+            aligns = [ALIGN_NAMES[c[2]] for c in TXN_COLUMNS]
+            for title, rows in transaction_pages(ctx["gl"], ctx["as_of"]):
+                pg = pdf_frame(pdf, title, ctx)
+                pdf_table(pg, 0.6, 1.25, widths, 0.34, [c[0] for c in TXN_COLUMNS], aligns, rows, aligns, 8.5)
+                pg.save()
 
         # Disclosures
         pg = pdf_frame(pdf, "Important Information", ctx)
@@ -653,12 +804,37 @@ def style_axes_native(chart, number_format):
         axis.tick_labels.font.color.rgb = rgb(GREY)
 
 
+LEGEND_CODES = {XL_LEGEND_POSITION.BOTTOM: "b", XL_LEGEND_POSITION.RIGHT: "r",
+                XL_LEGEND_POSITION.TOP: "t", XL_LEGEND_POSITION.LEFT: "l"}
+
+
 def legend(chart, position=XL_LEGEND_POSITION.BOTTOM, size=10):
     chart.has_legend = True
     chart.legend.position = position
+    chart.legend._element.find(qn("c:legendPos")).set("val", LEGEND_CODES[position])
     chart.legend.include_in_layout = False
     chart.legend.font.size = Pt(size)
     chart.legend.font.color.rgb = rgb(INK)
+
+
+def month_labels(chart, n, rotate=True, target=30):
+    """'Sep 19' style category labels: show about `target` of them, optionally rotated vertical."""
+    ax = chart.category_axis._element
+    skip = str(max(1, -(-n // target)))
+    no_multi = ax.find(qn("c:noMultiLvlLbl"))
+    for tag in ("c:tickLblSkip", "c:tickMarkSkip"):
+        node = ax.find(qn(tag))
+        if node is None:
+            node = etree.Element(qn(tag))
+            if no_multi is not None:
+                no_multi.addprevious(node)
+            else:
+                ax.append(node)
+        node.set("val", skip)
+    if rotate:
+        body = ax.find(qn("c:txPr")).find(qn("a:bodyPr"))
+        body.set("rot", "-5400000")
+        body.set("vert", "horz")
 
 
 def fix_layout(element, x, y, w, h, inner=False):
@@ -684,7 +860,6 @@ def native_donut(placeholder, weights, title, legend_right=True):
     labels = [f"{k}   {v:.1%}" for k, v in weights.items()]
     data.categories = labels
     data.add_series(title, [float(v) for v in weights.values])
-    width_in = placeholder.width / 914400
     chart = placeholder.insert_chart(XL_CHART_TYPE.DOUGHNUT, data).chart
     chart_title(chart, title)
     plot = chart.plots[0]
@@ -696,20 +871,8 @@ def native_donut(placeholder, weights, title, legend_right=True):
         point.format.line.color.rgb = rgb("#FFFFFF")
         point.format.line.width = Pt(1.5)
 
-    # Fixed layout: donut and legend always land in the same place, whatever the labels
-    plot_area = chart._chartSpace.chart.plotArea
-    if legend_right:
-        legend(chart, XL_LEGEND_POSITION.RIGHT, 11)
-        fix_layout(plot_area, 0.02, 0.14, 0.56, 0.78, inner=True)
-        # Size the legend to its labels: one entry per line, centred beside the donut
-        longest = max(len(label) for label in labels)
-        w = min(0.40, (longest * 0.075 + 0.45) / width_in)
-        h = min(0.78, len(weights) * 0.075)
-        fix_layout(chart.legend._element, 0.60, round(0.53 - h / 2, 3), round(w, 3), round(h, 3))
-    else:
-        legend(chart, XL_LEGEND_POSITION.BOTTOM, 11)
-        fix_layout(plot_area, 0.10, 0.10, 0.80, 0.66, inner=True)
-        fix_layout(chart.legend._element, 0.05, 0.80, 0.90, 0.18)
+    # Standard layouts only: manual positioning isn't supported by every viewer (Keynote, Quick Look)
+    legend(chart, XL_LEGEND_POSITION.RIGHT if legend_right else XL_LEGEND_POSITION.BOTTOM, 11)
 
 
 def native_columns(placeholder, values, title, number_format):
@@ -736,7 +899,8 @@ def native_columns(placeholder, values, title, number_format):
 def native_growth(placeholder, p, bench):
     start = (p.month_end.iloc[0] - pd.offsets.MonthEnd(1)).date()
     data = CategoryChartData(number_format="$#,##0")
-    data.categories = [start] + [d.date() for d in p.month_end]
+    dates = [start] + [d.date() for d in p.month_end]
+    data.categories = [f"{d:%b %y}" for d in dates]                  # e.g. "Sep 19"
     lows = []
     for col, label in [("portfolio_return", "Portfolio"), ("benchmark_return", bench)]:
         values = [10000.0] + list(10000 * (1 + p[col]).cumprod())
@@ -744,7 +908,7 @@ def native_growth(placeholder, p, bench):
         data.add_series(label, values)
     chart = placeholder.insert_chart(XL_CHART_TYPE.LINE, data).chart
     chart_title(chart, "Growth of $10,000 Since Inception")
-    legend(chart, XL_LEGEND_POSITION.TOP, 9)
+    legend(chart, XL_LEGEND_POSITION.BOTTOM, 9)
     for series, color in zip(chart.plots[0].series, (NAVY, GOLD)):
         series.smooth = False
         series.marker.style = XL_MARKER_STYLE.NONE
@@ -752,12 +916,7 @@ def native_growth(placeholder, p, bench):
         series.format.line.width = Pt(1.75)
     style_axes_native(chart, "$#,##0")
     chart.value_axis.minimum_scale = float(np.floor(min(lows) / 1000) * 1000)
-    ca = chart.category_axis
-    ca.tick_labels.number_format, ca.tick_labels.number_format_is_linked = "yyyy", False
-    ax = ca._element  # date axis: one label per year
-    ax.find(qn("c:baseTimeUnit")).set("val", "months")
-    for tag, val in (("c:majorUnit", "1"), ("c:majorTimeUnit", "years")):
-        etree.SubElement(ax, qn(tag)).set("val", val)
+    month_labels(chart, len(dates))
 
 
 def native_calendar(placeholder, p, bench):
@@ -772,7 +931,7 @@ def native_calendar(placeholder, p, bench):
     data.add_series(bench, [float(v) for v in yearly.benchmark_return])
     chart = placeholder.insert_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, data).chart
     chart_title(chart, "Calendar Year Returns")
-    legend(chart, XL_LEGEND_POSITION.TOP, 9)
+    legend(chart, XL_LEGEND_POSITION.BOTTOM, 9)
     plot = chart.plots[0]
     plot.gap_width, plot.overlap = 70, -10
     for series, color in zip(plot.series, (NAVY, GOLD)):
@@ -794,17 +953,19 @@ def cover_slide(prs, ctx):
 
 def summary_slide(prs, h, ctx, views):
     s = new_slide(prs, "UO Summary", "Portfolio Summary", ctx)
-    metrics = summary_metrics(h, ctx["as_of"])
-    tbl = insert_table(ph(s, 10), 4, 3, [2.45, 2.45, 2.45], 1.35)
+    metrics = summary_metrics(h, ctx["as_of"], ctx.get("gl"))
+    rows_n = -(-len(metrics) // 3)
+    tbl = insert_table(ph(s, 10), rows_n, 3, [2.45, 2.45, 2.45], 5.4 / rows_n)
     tbl.first_row = False
-    for i, (label, value) in enumerate(metrics):
+    for i, (label, value, *color) in enumerate(metrics):
         cell = tbl.cell(*divmod(i, 3))
         cell.fill.solid()
         cell.fill.fore_color.rgb = rgb(LIGHT)
         cell.margin_left = Inches(0.22)
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
         tf = cell.text_frame
-        for k, (text, size, color) in enumerate([(label.upper(), 9, GREY), (value, 19, NAVY)]):
+        big = 17 if rows_n > 4 else 19
+        for k, (text, size, color) in enumerate([(label.upper(), 9, GREY), (value, big, color[0] if color else NAVY)]):
             para = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
             run = para.add_run()
             run.text = text
@@ -857,6 +1018,23 @@ def holdings_slides(prs, h, ctx):
                 style_cell(tbl.cell(i, j), fmt(r), fill, INK, False, align, 9)
 
 
+def transactions_slides(prs, ctx):
+    widths = [c[1] for c in TXN_COLUMNS]
+    for title, rows in transaction_pages(ctx["gl"], ctx["as_of"]):
+        s = new_slide(prs, "UO Table", title, ctx)
+        tbl = insert_table(ph(s, 10), len(rows) + 1, len(TXN_COLUMNS), widths, 0.33)
+        for j, (head, _, align) in enumerate(TXN_COLUMNS):
+            style_cell(tbl.cell(0, j), head, NAVY, "#FFFFFF", True, align, 9)
+        for i, row in enumerate(rows, start=1):
+            fill = LIGHT if i % 2 == 0 else "#FFFFFF"
+            for j, ((text, color, bold), (_, _, align)) in enumerate(zip(row, TXN_COLUMNS)):
+                style_cell(tbl.cell(i, j), text, fill, color, bold, align, 8.5)
+        if len(rows) == 1 and rows[0][0][0].startswith("No "):        # no trades: one wide message cell
+            tbl.cell(1, 0).merge(tbl.cell(1, len(TXN_COLUMNS) - 1))
+        if rows[-1][0][0].startswith("Total"):                        # totals label spans the text columns
+            tbl.cell(len(rows), 0).merge(tbl.cell(len(rows), 7))
+
+
 def disclosures_slide(prs, ctx):
     s = new_slide(prs, "UO Text", "Important Information", ctx)
     ph(s, 10).text = DISCLOSURE
@@ -875,6 +1053,8 @@ def build_pptx(path, h, pv, views, ctx):
     composition_slide(prs, ctx, views)
     maturity_slide(prs, ctx, views)
     holdings_slides(prs, h, ctx)
+    if ctx.get("gl"):
+        transactions_slides(prs, ctx)
     disclosures_slide(prs, ctx)
     prs.save(path)
 
@@ -904,43 +1084,50 @@ def build_portfolio(df, perf, pid, cfg):
         "duration": dur_contrib,
     }
     pv = perf_view(perf, pid, as_of)
+    ctx["gl"] = gains_and_trades(pid, as_of, h)
 
-    stem = cfg["out_dir"] / f"UO_Capital_{pid}_{as_of:%m-%d-%y}"
+    folder = dated_folder(cfg["out_dir"] / STRATEGY_FOLDERS.get(pid, pid), as_of)
+    stem = folder / f"UO Capital. {STRATEGY_FOLDERS.get(pid, pid)}. {as_of:%m.%d.%y}"
     if cfg["format"] in ("pptx", "both"):
-        build_pptx(stem.with_suffix(".pptx"), h, pv, views, ctx)
-        print(f"   ✓ PowerPoint: {stem.with_suffix('.pptx').relative_to(BASE)}")
+        build_pptx(stem.parent / (stem.name + ".pptx"), h, pv, views, ctx)
+        print(f"   ✓ PowerPoint: {(stem.parent / (stem.name + '.pptx')).relative_to(BASE)}")
     if cfg["format"] in ("pdf", "both"):
-        build_pdf(stem.with_suffix(".pdf"), h, pv, views, ctx)
-        print(f"   ✓ PDF:        {stem.with_suffix('.pdf').relative_to(BASE)}")
-
-
-def load_data(src):
-    df = pd.read_csv(src, parse_dates=["maturity", "call_date"])
-    perf_path = src.parent / "performance.csv"
-    perf = pd.read_csv(perf_path, parse_dates=["month_end"]) if perf_path.exists() else None
-    return df, perf
+        build_pdf(stem.parent / (stem.name + ".pdf"), h, pv, views, ctx)
+        print(f"   ✓ PDF:        {(stem.parent / (stem.name + '.pdf')).relative_to(BASE)}")
 
 
 def main():
     banner()
-    src = pick_holdings_file()
-    df, perf = load_data(src)
+    index = holdings_index()
+    AVAILABLE_DATES.update(d for files in index.values() for d in files)
+    print(f"   Holdings files: {len(AVAILABLE_DATES)} business days, "
+          f"{min(AVAILABLE_DATES):%m/%d/%y} to {max(AVAILABLE_DATES):%m/%d/%y}\n")
+    perf = load_performance()
     if perf is None:
-        print("   (No performance.csv found next to the holdings file, so the performance page "
-              "is skipped. Run `python generate_data.py` to create one.)\n")
+        print("   (No Performance History.csv found, so the performance page is skipped.)\n")
 
-    cfg = get_settings(df)
+    ports = [p for p in STRATEGY_FOLDERS if p in index]
+    cfg = get_settings(ports)
     cfg["out_dir"].mkdir(parents=True, exist_ok=True)
 
     print()
     for pid in cfg["portfolios"]:
         print(f"Building {PORTFOLIO_NAMES.get(pid, pid)}...")
+        df = load_holdings(index, pid, cfg["as_of"])
+        if df is None:
+            print(f"   ! No holdings on or before {cfg['as_of']:%m/%d/%y}; skipped.")
+            continue
         build_portfolio(df, perf, pid, cfg)
 
-    print(f"\nDone. {len(cfg['portfolios'])} report(s) saved to {cfg['out_dir'].relative_to(BASE)}/")
+    print(f"\nDone. {len(cfg['portfolios'])} report(s) filed by strategy under "
+          f"{cfg['out_dir'].relative_to(BASE)}/<strategy>/{cfg['as_of']:%Y/%m}/")
     if sys.platform == "darwin" and menu(
             "Open the folder now?", [("Yes, open it", True), ("No, I'm done", False)], back=False):
-        subprocess.run(["open", str(cfg["out_dir"])])
+        target = cfg["out_dir"]
+        if len(cfg["portfolios"]) == 1:
+            pid = cfg["portfolios"][0]
+            target = target / STRATEGY_FOLDERS.get(pid, pid) / f"{cfg['as_of']:%Y}" / f"{cfg['as_of']:%m}"
+        subprocess.run(["open", str(target)])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-05-01,2026-05-04,LONG_DUR,Sell,LD033,Corporate,Elmcrest Energy Partners,5.875,2054-11-01,BBB+,1500000,106.585,5.419,1598775.0,0.0,1598775.0,100.448,92055.0
+2026-05-01,2026-05-04,LONG_DUR,Sell,LD053,Muni,Fairfield Public Power Agency,5.0,2056-03-01,A,1000000,106.709,3.479,1067090.0,8288.04,1075378.04,106.872,-1630.0
+2026-05-01,2026-05-04,LONG_DUR,Buy,LD054,Muni,Cedarton Regional Transit Authority,5.0,2040-02-01,AA+,1000000,103.388,3.0,1033880.0,12292.82,-1046172.82,103.388,
+2026-05-01,2026-05-04,LONG_DUR,Buy,LD055,Corporate,Silverton Retail Holdings,5.25,2044-12-01,BBB-,500000,99.719,5.273,498595.0,10889.42,-509484.42,99.719,

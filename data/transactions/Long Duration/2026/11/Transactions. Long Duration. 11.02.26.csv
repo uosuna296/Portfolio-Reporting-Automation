@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-11-02,2026-11-03,LONG_DUR,Sell,LD063,Corporate,Hawkcrest Retail Holdings,5.0,2044-03-15,A+,750000,94.891,5.458,711682.5,4972.38,716654.88,99.368,-33577.5
+2026-11-02,2026-11-03,LONG_DUR,Sell,LD038,Corporate,Northport Financial Group,5.75,2055-03-01,A-,750000,100.876,5.687,756570.0,7386.05,763956.05,103.499,-19672.5
+2026-11-02,2026-11-03,LONG_DUR,Buy,LD066,Corporate,Maplemont Bancorp,5.375,2043-09-01,A-,1000000,99.402,5.429,994020.0,9205.8,-1003225.8,99.402,
+2026-11-02,2026-11-03,LONG_DUR,Buy,LD067,Corporate,Silvercrest Bancorp,5.375,2041-11-01,A,1000000,100.48,5.328,1004800.0,148.48,-1004948.48,100.48,

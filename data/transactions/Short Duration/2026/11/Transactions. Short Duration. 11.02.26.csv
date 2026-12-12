@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-11-02,2026-11-03,SHORT_DUR,Sell,SD052,Muni,City of Redhaven,4.0,2030-03-15,AA+,500000,104.228,2.678,521140.0,2651.93,523791.93,105.802,-7870.0
+2026-11-02,2026-11-03,SHORT_DUR,Sell,SD007,Treasury,US Treasury Note,3.625,2029-07-15,AA+,1000000,99.959,3.64,999590.0,10835.6,1010425.6,100.124,-1650.0
+2026-11-02,2026-11-03,SHORT_DUR,Buy,SD064,Treasury,US Treasury Note,3.625,2027-12-15,AA+,2000000,99.98,3.641,1999600.0,27732.24,-2027332.24,99.98,
+2026-11-02,2026-11-03,SHORT_DUR,Buy,SD065,Muni,Redvale Unified School District,5.0,2029-04-15,AA,750000,105.572,2.636,791790.0,1854.4,-793644.4,105.572,

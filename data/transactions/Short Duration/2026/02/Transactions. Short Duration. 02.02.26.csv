@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-02-02,2026-02-03,SHORT_DUR,Sell,SD028,Muni,City of Northfield,5.0,2026-10-01,AA+,500000,101.639,2.473,508195.0,8516.48,516711.48,101.664,-125.0
+2026-02-02,2026-02-03,SHORT_DUR,Sell,SD003,Treasury,US Treasury Note,3.75,2028-06-01,AA+,1500000,101.143,3.235,1517145.0,9735.58,1526880.58,100.871,4080.0
+2026-02-02,2026-02-03,SHORT_DUR,Buy,SD043,Treasury,US Treasury Note,3.25,2028-04-15,AA+,1500000,100.042,3.229,1500630.0,14732.14,-1515362.14,100.042,
+2026-02-02,2026-02-03,SHORT_DUR,Buy,SD044,Muni,Port of Redwood,4.0,2029-05-01,A+,1500000,103.908,2.732,1558620.0,15414.36,-1574034.36,103.908,

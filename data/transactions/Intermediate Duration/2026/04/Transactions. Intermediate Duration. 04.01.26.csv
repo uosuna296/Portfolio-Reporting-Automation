@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-04-01,2026-04-02,MED_DUR,Sell,MD025,Muni,Pinevale Health Facilities Authority,4.0,2037-12-01,AA+,1000000,108.269,2.913,1082690.0,13296.7,1095986.7,107.173,10960.0
+2026-04-01,2026-04-02,MED_DUR,Sell,MD020,Muni,Bayvale Housing Finance Agency,5.0,2029-09-01,A-,250000,107.504,2.685,268760.0,1052.99,269812.99,104.229,8187.5
+2026-04-01,2026-04-02,MED_DUR,Buy,MD052,Muni,City of Pinefield,4.0,2030-09-01,AA,500000,106.498,2.439,532490.0,1684.78,-534174.78,106.498,
+2026-04-01,2026-04-02,MED_DUR,Buy,MD053,Muni,Willowmont Public Power Agency,4.0,2032-01-01,AAA,1000000,107.861,2.522,1078610.0,9944.75,-1088554.75,107.861,

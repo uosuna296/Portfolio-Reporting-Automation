@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-08-03,2026-08-04,LONG_DUR,Sell,LD016,Muni,Westport Unified School District,5.0,2049-02-01,AA+,1500000,104.424,3.142,1566360.0,407.61,1566767.61,104.157,4005.0
+2026-08-03,2026-08-04,LONG_DUR,Sell,LD046,Muni,Fairbrook University,5.0,2038-01-15,A+,750000,106.147,3.106,796102.5,1936.14,798038.64,106.254,-802.5
+2026-08-03,2026-08-04,LONG_DUR,Buy,LD060,Muni,Fairton Public Power Agency,5.0,2050-06-01,AA-,500000,110.624,3.252,553120.0,4303.28,-557423.28,110.624,
+2026-08-03,2026-08-04,LONG_DUR,Buy,LD061,Muni,Glenport Public Power Agency,4.0,2046-02-01,A-,500000,101.41,3.406,507050.0,108.7,-507158.7,101.41,

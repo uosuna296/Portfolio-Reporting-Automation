@@ -4,5 +4,6 @@ matplotlib
 python-pptx
 python-dateutil
 questionary
+pandas_market_calendars
 fredapi
 python-dotenv

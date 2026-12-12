@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-10-01,2026-10-02,MED_DUR,Sell,MD048,Muni,Briarfield Health Facilities Authority,5.0,2032-11-01,AA,250000,112.566,2.743,281415.0,5197.01,286612.01,113.816,-3125.0
+2026-10-01,2026-10-02,MED_DUR,Sell,MD062,Treasury,US Treasury Note,3.375,2030-11-15,AA+,1500000,99.336,3.549,1490040.0,19121.94,1509161.94,100.091,-11325.0
+2026-10-01,2026-10-02,MED_DUR,Buy,MD064,Treasury,US Treasury Note,3.5,2030-02-01,AA+,1000000,100.042,3.485,1000420.0,5801.63,-1006221.63,100.042,
+2026-10-01,2026-10-02,MED_DUR,Buy,MD065,Muni,Silverwood University,5.0,2038-02-15,AAA,1000000,113.785,2.909,1137850.0,6385.87,-1144235.87,113.785,

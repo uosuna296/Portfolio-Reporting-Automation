@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-01-01,2026-01-02,SHORT_DUR,Sell,SD021,Muni,City of Lakemont,5.0,2027-10-15,AA+,250000,104.232,2.558,260580.0,2678.57,263258.57,104.776,-1360.0
+2026-01-01,2026-01-02,SHORT_DUR,Sell,SD016,Muni,Silvervale Housing Finance Agency,5.0,2029-02-15,AA+,250000,106.868,2.691,267170.0,4721.47,271891.47,107.514,-1615.0
+2026-01-01,2026-01-02,SHORT_DUR,Buy,SD041,Muni,Willowbrook Water Authority,5.0,2026-07-15,AA+,250000,101.192,2.752,252980.0,5774.46,-258754.46,101.192,
+2026-01-01,2026-01-02,SHORT_DUR,Buy,SD042,Muni,Stonewood Water Authority,4.0,2028-07-01,AAA,500000,103.448,2.567,517240.0,0.0,-517240.0,103.448,

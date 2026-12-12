@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-03-02,2026-03-03,LONG_DUR,Sell,LD042,Corporate,Briarwood Retail Holdings,5.125,2049-04-01,A,1000000,104.87,4.774,1048700.0,21401.1,1070101.1,97.329,75410.0
+2026-03-02,2026-03-03,LONG_DUR,Sell,LD017,Muni,Pinemont Public Power Agency,5.0,2037-03-01,AA,1000000,115.652,2.802,1156520.0,135.87,1156655.87,113.912,17400.0
+2026-03-02,2026-03-03,LONG_DUR,Buy,LD050,Muni,Riverton Turnpike Authority,3.0,2038-05-15,BBB+,1000000,95.609,3.443,956090.0,8867.4,-964957.4,95.609,
+2026-03-02,2026-03-03,LONG_DUR,Buy,LD051,Corporate,Lakefield Retail Holdings,4.375,2039-06-01,A,1500000,99.391,4.436,1490865.0,16406.25,-1507271.25,99.391,

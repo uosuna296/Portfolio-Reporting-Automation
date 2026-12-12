@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-01-01,2026-01-02,LONG_DUR,Sell,LD034,Corporate,Maplevale Energy Partners,5.5,2042-12-15,A,1500000,103.324,5.202,1549860.0,3853.02,1553713.02,101.801,22845.0
+2026-01-01,2026-01-02,LONG_DUR,Sell,LD023,Muni,Glenbrook Housing Finance Agency,4.0,2036-07-01,A+,250000,101.717,3.279,254292.5,0.0,254292.5,100.954,1907.5
+2026-01-01,2026-01-02,LONG_DUR,Buy,LD046,Muni,Fairbrook University,5.0,2038-01-15,A+,750000,106.254,3.332,796905.0,17323.37,-814228.37,106.254,
+2026-01-01,2026-01-02,LONG_DUR,Buy,LD047,Corporate,Hawkbrook Financial Group,5.625,2044-03-15,BBB-,500000,100.632,5.568,503160.0,8390.88,-511550.88,100.632,

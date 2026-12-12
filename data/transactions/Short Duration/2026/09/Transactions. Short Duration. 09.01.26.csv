@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-09-01,2026-09-02,SHORT_DUR,Sell,SD006,Treasury,US Treasury Note,3.75,2029-07-01,AA+,1500000,101.368,3.239,1520520.0,9476.9,1529996.9,100.467,13515.0
+2026-09-01,2026-09-02,SHORT_DUR,Sell,SD037,Corporate,Cedarfield Energy Partners,4.125,2030-03-15,A-,500000,100.279,4.039,501395.0,9527.85,510922.85,99.8,2395.0
+2026-09-01,2026-09-02,SHORT_DUR,Buy,SD059,Treasury,US Treasury Note,3.25,2029-02-15,AA+,1500000,100.075,3.217,1501125.0,2252.04,-1503377.04,100.075,
+2026-09-01,2026-09-02,SHORT_DUR,Buy,SD060,Corporate,Pineport Rail Holdings,4.25,2028-10-01,BBB+,500000,100.021,4.238,500105.0,8883.2,-508988.2,100.021,
