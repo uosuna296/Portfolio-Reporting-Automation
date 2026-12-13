@@ -1,7 +1,7 @@
 """UO Capital - client portfolio report builder.
 
 Reads holdings (and, if present, performance history) and builds a branded
-portfolio review for each selected portfolio, as PowerPoint and/or PDF.
+portfolio review for each selected portfolio, as PowerPoint, PDF or interactive HTML.
 
 The PowerPoint is built on templates/UO_Capital_Template.pptx (see make_template.py):
 titles, tables and native charts go into the template's placeholders, so the deck
@@ -314,29 +314,48 @@ def load_performance():
     return None
 
 
-FORMATS = [("PowerPoint and PDF", "both"), ("PowerPoint only", "pptx"), ("PDF only", "pdf")]
+FORMATS = [("PowerPoint and PDF", "both"), ("PowerPoint only", "pptx"), ("PDF only", "pdf"),
+           ("Interactive HTML only", "html"), ("All formats (PowerPoint, PDF and HTML)", "all")]
+HTML_SECTIONS = {"scen": "Rate shocks and scenarios", "krd": "Key-rate durations",
+                 "hold": "Holdings and security details", "returns": "Performance table",
+                 "perf": "Growth of $10,000 chart"}
+
+
+def choose_portfolio(ports, default="all", *, back=True):
+    port_choices = [("All portfolios", "all")] + [(PORTFOLIO_NAMES.get(p, p), p) for p in ports]
+    return menu("Which portfolio?", port_choices, default=default, back=back)
 
 
 def get_settings(ports):
     """Step-by-step questions. Every step after the first can go back to the one before."""
-    port_choices = [("All portfolios", "all")] + [(PORTFOLIO_NAMES.get(p, p), p) for p in ports]
     default_day = max(d for d in AVAILABLE_DATES if d <= previous_business_day()) if any(
         d <= previous_business_day() for d in AVAILABLE_DATES) else max(AVAILABLE_DATES)
     a = {"as_of": default_day.strftime("%m/%d/%y"), "portfolio": "all", "format": "both",
-         "client": "Sample Client", "out_dir": "output"}
+         "client": "Sample Client", "out_dir": "output", "sections": list(HTML_SECTIONS)}
 
     def step_date():
         return typed("As-of date (SIFMA business day)? Enter keeps it, or type MM/DD/YY:", a["as_of"], valid_date,
                      back=False)
 
     def step_portfolio():
-        return menu("Which portfolio?", port_choices, default=a["portfolio"])
+        return choose_portfolio(ports, a["portfolio"])
 
     def step_format():
         return menu("Which output format?", FORMATS, default=a["format"])
 
+    def step_sections():
+        choices = [questionary.Choice(label, value=k, checked=k in a["sections"])
+                   for k, label in HTML_SECTIONS.items()]
+        choices.append(questionary.Choice("Restrict data to the selected date (exclude later history)",
+                                          value="restrict", checked="restrict" in a["sections"]))
+        choices.append(questionary.Choice(BACK, value=BACK))
+        result = answer(questionary.checkbox(
+            "HTML sections (portfolio snapshot always included)?", choices=choices,
+            instruction="Space toggles, Enter confirms. Select Back to change format.", style=STYLE))
+        return BACK if BACK in result else result
+
     def step_client():
-        return typed("Client name for the cover page? Enter keeps it, or type a new one:",
+        return typed("Client name for the report? Enter keeps it, or type a new one:",
                      a["client"])
 
     def step_folder():
@@ -350,7 +369,11 @@ def get_settings(ports):
         print(f"     Portfolios:  {', '.join(PORTFOLIO_NAMES.get(p, p) for p in chosen)}")
         print(f"     Format:      {dict((v, k) for k, v in FORMATS)[a['format']]}")
         print(f"     Client:      {a['client']}")
-        print(f"     Saved to:    {a['out_dir']}/{client_folder(a['client'])}/<strategy>/{parse_date(a['as_of']):%Y/%m}/\n")
+        if a["format"] in ("html", "all"):
+            print("     HTML:        Snapshot" + "".join(", " + HTML_SECTIONS[k] for k in a["sections"] if k in HTML_SECTIONS))
+            print("     History:     " + ("Through the selected date only" if "restrict" in a["sections"]
+                                           else "Full archive, including later dates"))
+        print(f"     Saved to:    {a['out_dir']}/{client_folder(a['client'])}/")
         choice = menu("Build these reports now?",
                       [("Yes, build them", "build"), ("Cancel and quit", "quit")], back=True)
         if choice == "quit":
@@ -358,19 +381,25 @@ def get_settings(ports):
         return choice
 
     steps = [("as_of", step_date), ("portfolio", step_portfolio), ("format", step_format),
-             ("client", step_client), ("out_dir", step_folder), (None, step_confirm)]
+             ("sections", step_sections), ("client", step_client), ("out_dir", step_folder), (None, step_confirm)]
     i = 0
     while i < len(steps):
         key, ask_step = steps[i]
         result = ask_step()
         if result == BACK:
             i = max(0, i - 1)
+            if steps[i][0] == "sections" and a["format"] not in ("html", "all"):
+                i -= 1
             continue
         if key:
             a[key] = result
         i += 1
+        if key == "format" and result not in ("html", "all"):
+            i += 1
 
     return {
+        "sections": [k for k in a["sections"] if k in HTML_SECTIONS],
+        "restrict": "restrict" in a["sections"],
         "as_of": parse_date(a["as_of"]),
         "portfolios": ports if a["portfolio"] == "all" else [a["portfolio"]],
         "format": a["format"], "client": a["client"], "out_dir": BASE / a["out_dir"],
@@ -1154,12 +1183,12 @@ def build_portfolio(df, perf, pid, cfg, holdings_date=None):
 
     folder = dated_folder(cfg["out_dir"] / client_folder(cfg["client"]) / STRATEGY_FOLDERS.get(pid, pid), as_of)
     stem = folder / f"UO Capital. {STRATEGY_FOLDERS.get(pid, pid)}. {as_of:%m.%d.%y}"
-    if cfg["format"] in ("pptx", "both"):
+    if cfg["format"] in ("pptx", "both", "all"):
         build_pptx(stem.parent / (stem.name + ".pptx"), h, pv, views, ctx)
-        print(f"   ✓ PowerPoint: {(stem.parent / (stem.name + '.pptx')).relative_to(BASE)}")
-    if cfg["format"] in ("pdf", "both"):
+        print(f"   ✓ PowerPoint: {(stem.parent / (stem.name + '.pptx'))}")
+    if cfg["format"] in ("pdf", "both", "all"):
         build_pdf(stem.parent / (stem.name + ".pdf"), h, pv, views, ctx)
-        print(f"   ✓ PDF:        {(stem.parent / (stem.name + '.pdf')).relative_to(BASE)}")
+        print(f"   ✓ PDF:        {(stem.parent / (stem.name + '.pdf'))}")
 
 
 def main():
@@ -1178,7 +1207,8 @@ def main():
 
     print()
     built, failed = 0, []
-    for pid in cfg["portfolios"]:
+    static_ports = [] if cfg["format"] == "html" else cfg["portfolios"]
+    for pid in static_ports:
         print(f"Building {PORTFOLIO_NAMES.get(pid, pid)}...")
         df, hdate = load_holdings(index, pid, cfg["as_of"])
         if df is None:
@@ -1193,19 +1223,30 @@ def main():
             continue
         try:                                     # one bad portfolio never stops the others
             build_portfolio(df, perf, pid, cfg, hdate)
-            built += 1
+            built += 2 if cfg["format"] in ("both", "all") else 1
         except Exception as e:
             print(f"   ✗ Could not build this report: {type(e).__name__}: {e}")
             failed.append(pid)
 
     where = cfg["out_dir"] / client_folder(cfg["client"])
-    shown = where.relative_to(BASE) if where.is_relative_to(BASE) else where
-    print(f"\nDone. {built} report(s) filed under {shown}/<strategy>/{cfg['as_of']:%Y/%m}/"
-          + (f"  ({len(failed)} skipped: {', '.join(STRATEGY_FOLDERS.get(p, p) for p in failed)})" if failed else ""))
+    if cfg["format"] in ("html", "all"):
+        from build_portal import export_html
+        try:
+            export_html(BASE / "data", cfg["out_dir"], cfg["client"], cfg["as_of"],
+                        cfg["portfolios"], cfg["sections"], restrict=cfg["restrict"])
+            built += 1
+        except Exception as exc:
+            print(f"   ✗ HTML export failed: {exc}")
+            failed.append("HTML")
+    print(f"Completed {built} export(s) under {where}" if built else "No reports built.")
+    if failed:
+        print("Skipped: " + ", ".join(failed))
+    if not built:
+        return
     if sys.platform == "darwin" and menu(
             "Open the folder now?", [("Yes, open it", True), ("No, I'm done", False)], back=False):
         target = where
-        if len(cfg["portfolios"]) == 1:
+        if len(cfg["portfolios"]) == 1 and cfg["format"] not in ("html", "all"):
             pid = cfg["portfolios"][0]
             target = target / STRATEGY_FOLDERS.get(pid, pid) / f"{cfg['as_of']:%Y}" / f"{cfg['as_of']:%m}"
         subprocess.run(["open", str(target)])

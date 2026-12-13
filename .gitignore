@@ -4,3 +4,6 @@ output/
 __pycache__/
 .DS_Store
 *.pyc
+
+node_modules/
+.pytest_cache/

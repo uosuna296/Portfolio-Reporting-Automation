@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UO Capital Portfolio Analytics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<style>
+  :root {
+    --navy: #0B2545; --navy-2: #13315C; --gold: #C9A227; --ink: #1F2933; --grey: #5C6B7A;
+    --muted: #8A96A3; --light: #F2F4F7; --line: #E4E7EB; --bg: #F6F7F9; --white: #FFFFFF;
+    --green: #1E7B4A; --red: #B42318; --amber: #B7791F;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 13px/1.45 Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  header { background: var(--navy); color: #fff; padding: 18px 28px 16px; border-bottom: 3px solid var(--gold); }
+  .brand { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  .firm { color: var(--gold); font-weight: 700; letter-spacing: 0.12em; font-size: 12px; }
+  .brand .meta { color: #A9B8CC; font-size: 12px; text-align: right; }
+  .brand .meta b { color: #fff; font-weight: 600; }
+  .controls { position: sticky; top: 0; z-index: 10; background: var(--white); border-bottom: 1px solid var(--line);
+              padding: 10px 28px; display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
+  .control { display: flex; align-items: center; gap: 8px; }
+  .control > label, .lbl { color: var(--grey); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  select, input[type=number] { font: 13px Inter, sans-serif; color: var(--ink); padding: 5px 8px;
+              border: 1px solid #CBD2D9; border-radius: 6px; background: #fff; }
+  input[type=number] { width: 70px; }
+  .seg { display: inline-flex; border: 1px solid #CBD2D9; border-radius: 6px; overflow: hidden; flex-wrap: wrap; }
+  .seg button { border: 0; background: #fff; padding: 5px 11px; font: 500 12px Inter, sans-serif; cursor: pointer; color: var(--grey); white-space: nowrap; }
+  .seg button + button { border-left: 1px solid #CBD2D9; }
+  .seg button.on { background: var(--navy); color: #fff; }
+  .btn { border: 1px solid #CBD2D9; background: #fff; border-radius: 6px; padding: 5px 10px; font: 500 12px Inter, sans-serif; cursor: pointer; color: var(--ink); }
+  .btn:hover { border-color: var(--navy); }
+  .btn:disabled { opacity: 0.4; cursor: default; }
+  .btn.step { padding: 5px 8px; font-size: 10px; color: var(--grey); }
+  .btn.primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+  .btn.primary:hover { background: var(--navy-2); }
+  .btn.reset { margin-left: auto; background: var(--navy); color: #fff; border-color: var(--navy); font-weight: 600; padding: 7px 14px; }
+  .expand { border: 1px solid transparent; background: none; color: var(--muted); border-radius: 6px; padding: 3px 7px;
+            font: 500 12px Inter, sans-serif; cursor: pointer; white-space: nowrap; }
+  .expand:hover { color: var(--navy); border-color: var(--line); background: var(--light); }
+  main { padding: 20px 28px 40px; max-width: 1600px; margin: 0 auto; }
+  .section-title { margin: 28px 0 10px; font-size: 12px; font-weight: 700; color: var(--grey); text-transform: uppercase; letter-spacing: 0.08em;
+                   display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .section-title:first-child { margin-top: 0; }
+  .section-title .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--muted); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .tile { background: var(--white); border: 1px solid var(--line); border-left: 3px solid var(--gold); border-radius: 8px; padding: 12px 14px; }
+  .tile .k { color: var(--grey); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+  .tile .v { font-size: 20px; font-weight: 700; color: var(--navy); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .tile .s { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 16px; }
+  .card { background: var(--white); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 8px; min-width: 0; }
+  .card.wide { grid-column: 1 / -1; }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .card h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--navy); }
+  .card h3.clickable { cursor: pointer; } .card h3.clickable:hover { text-decoration: underline; text-decoration-color: var(--gold); }
+  .card-sub { color: var(--grey); font-size: 12px; margin-top: 4px; }
+  .card-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .chart { height: 300px; margin-top: 6px; }
+  .chart.tall { height: 380px; }
+  .chart.short { height: 240px; }
+  .scen-bar { background: var(--white); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+  .scen-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .scen-row .lbl { min-width: 72px; }
+  .custom { display: none; gap: 22px; align-items: flex-end; flex-wrap: wrap; padding-top: 4px; border-top: 1px dashed var(--line); }
+  .custom.show { display: flex; }
+  .slider { display: flex; flex-direction: column; gap: 3px; min-width: 200px; }
+  .slider input[type=range] { width: 100%; accent-color: var(--navy); }
+  .slider .read { font-size: 13px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .assume { display: flex; gap: 8px; align-items: center; color: var(--grey); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: right; font-size: 11px; font-weight: 600; color: var(--grey); text-transform: uppercase; letter-spacing: 0.05em;
+       padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover td { background: #FAFBFC; }
+  tr.sel td { background: #FBF6E6 !important; font-weight: 600; }
+  tr.sep td { border-top: 2px solid var(--line); }
+  tr.total td { font-weight: 700; background: var(--light); cursor: default; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  .table-wrap { overflow-x: auto; margin-top: 8px; }
+  .stats { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--grey); }
+  .stats b { color: var(--ink); font-size: 15px; display: block; font-variant-numeric: tabular-nums; }
+  .modal { position: fixed; inset: 0; background: rgba(11,37,69,0.55); z-index: 50; display: none; align-items: center; justify-content: center; padding: 24px; }
+  .modal.open { display: flex; }
+  .modal-box { background: #fff; border-radius: 12px; width: min(1400px, 100%); max-height: 100%; display: flex; flex-direction: column;
+               padding: 18px 22px 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
+  .modal-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; border-bottom: 3px solid var(--gold); padding-bottom: 10px; }
+  .modal-head h2 { margin: 2px 0 0; font-size: 20px; color: var(--navy); }
+  .firm-sm { color: var(--gold); font-weight: 700; letter-spacing: 0.12em; font-size: 11px; }
+  .modal-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  #m-chart { height: min(66vh, 620px); margin-top: 10px; }
+  .modal-foot { color: var(--muted); font-size: 11px; padding-top: 6px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 9px 16px;
+           border-radius: 8px; font-size: 12px; display: none; z-index: 60; }
+  .toast.show { display: block; }
+  details.method { max-width: 1600px; margin: 0 auto 10px; padding: 0 28px; color: var(--grey); font-size: 12px; }
+  details.method summary { cursor: pointer; font-weight: 600; color: var(--navy); padding: 6px 0; }
+  details.method ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.55; }
+  .hold-tools { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .hold-tools input[type=search] { font: 13px Inter, sans-serif; padding: 5px 9px; border: 1px solid #CBD2D9; border-radius: 6px; width: 220px; }
+  #hold-table th { cursor: pointer; user-select: none; }
+  #hold-table th.sorted::after { content: " ▾"; color: var(--gold); }
+  #hold-table th.sorted.asc::after { content: " ▴"; }
+  #hold-table th, #hold-table td { padding: 6px 7px; font-size: 12px; }
+  #hold-table th { font-size: 10px; }
+  #hold-table td.sec { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+  #hold-table td small { color: var(--muted); display: block; font-size: 11px; }
+  .hold-scroll { max-height: 560px; overflow: auto; margin-top: 8px; border-top: 1px solid var(--line); }
+  .hold-scroll thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
+  .hold-scroll tfoot td { position: sticky; bottom: 0; }
+  .detail-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 10px; }
+  .detail-tiles .tile { padding: 9px 12px; }
+  .detail-tiles .tile .v { font-size: 16px; }
+  .placeholder { color: var(--muted); padding: 18px 4px; }
+  footer { color: var(--muted); font-size: 11px; padding: 0 28px 30px; max-width: 1600px; margin: 0 auto; }
+  @media (max-width: 640px) {
+    header, .controls, main, footer, details.method { padding-left: 16px; padding-right: 16px; }
+    .grid { grid-template-columns: 1fr; }
+    .slider { min-width: 100%; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div><div class="firm">UO CAPITAL</div><h1>Portfolio Analytics</h1></div>
+    <div class="meta" id="meta"></div>
+  </div>
+</header>
+
+<div class="controls">
+  <div class="control" id="port-ctl"><label>Portfolio</label><select id="port"></select></div>
+  <div class="control">
+    <label>As of</label>
+    <button class="btn step" id="prev" title="Previous business day">◀</button>
+    <select id="asof"></select>
+    <button class="btn step" id="next" title="Next business day">▶</button>
+    <button class="btn" id="latest">Latest</button>
+  </div>
+  <button class="btn primary" id="full-pdf" title="Every chart on this page as one branded PDF">⬇ Full PDF report</button>
+  <button class="btn reset" id="reset">↺ Reset all</button>
+</div>
+
+<div class="modal" id="modal" aria-hidden="true">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div><div class="firm-sm">UO CAPITAL</div><h2 id="m-title"></h2><div class="card-sub" id="m-sub"></div></div>
+      <div class="modal-actions">
+        <button class="btn" data-export="png">⬇ Image (PNG)</button>
+        <button class="btn primary" data-export="pdf">⬇ PDF page</button>
+        <button class="btn" id="m-close" title="Close (Esc)">✕</button>
+      </div>
+    </div>
+    <div id="m-chart"></div>
+    <div class="modal-foot" id="m-foot"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<main>
+  <div class="section-title">Portfolio snapshot <span class="hint" id="snap-hint"></span></div>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="section-title">Rate scenarios <span class="hint">Instantaneous Treasury curve shocks; every bond is fully repriced to worst</span></div>
+  <div class="scen-bar">
+    <div class="scen-row"><span class="lbl">Base</span><div class="seg"><button id="btn-none" data-s="No change" title="Rates unchanged: 2Y, 10Y and 30Y +0 bp">No change</button></div></div>
+    <div class="scen-row"><span class="lbl">Parallel</span><div class="seg" id="seg-par"></div></div>
+    <div class="scen-row"><span class="lbl">Curve</span><div class="seg" id="seg-curve"></div>
+      <div class="seg"><button id="btn-custom">Custom</button></div>
+      <span class="assume">Muni yields move <input type="number" id="beta" min="0" max="150" step="5"> % of Treasuries</span>
+    </div>
+    <div class="custom" id="custom">
+      <div class="slider"><span class="lbl">2-year shift</span><input type="range" id="s2" min="-300" max="300" step="5"><span class="read" id="r2"></span></div>
+      <div class="slider"><span class="lbl">10-year shift</span><input type="range" id="s10" min="-300" max="300" step="5"><span class="read" id="r10"></span></div>
+      <div class="slider"><span class="lbl">30-year shift</span><input type="range" id="s30" min="-300" max="300" step="5"><span class="read" id="r30"></span></div>
+    </div>
+  </div>
+  <div class="grid" id="scen-grid"></div>
+
+  <div class="section-title">Curve exposure <span class="hint">Key-rate durations show where along the curve the portfolio is exposed</span></div>
+  <div class="grid" id="krd-grid"></div>
+
+  <div class="section-title">Holdings <span class="hint">Click a column to sort, click a holding to drill into its price, yield and return history</span></div>
+  <div class="grid" id="hold-grid"></div>
+
+  <div class="section-title">Performance <span class="hint">Hypothetical, gross of fees, through the last month-end on or before the as-of date</span></div>
+  <div class="grid" id="returns-grid"></div>
+  <div class="grid" id="perf-grid"></div>
+</main>
+
+<details class="method" id="assumptions">
+  <summary>Methodology and assumptions<span data-section="scen"> · Treasury shift by maturity</span></summary>
+  <div id="shift-grid" class="grid" data-section="scen"></div>
+  <ul>
+    <li data-section="scen"><b>Scenarios.</b> Shocks are instantaneous Treasury shifts set at the 2, 10 and 30-year points, linear in maturity between them and flat outside them. Steepeners and flatteners: bull = rates fall, bear = rates rise; steepener = the 2s30s spread widens, flattener = it narrows.</li>
+    <li data-section="scen"><b>Repricing.</b> Each bond's yield moves with the Treasury shift at its maturity and the bond is fully repriced to worst, so callable bonds keep their option: gains are limited when rates fall and they extend to maturity when rates rise. Results are not a duration estimate.</li>
+    <li data-section="scen"><b>Spreads.</b> Corporate spreads are held constant. Municipal yields are modeled as a ratio of Treasuries, so they move by the stated percentage of the Treasury shift (70% by default, editable).</li>
+    <li data-section="scen"><b>12-month estimate.</b> Current yield to worst plus the instantaneous price impact. It ignores roll-down, reinvestment, defaults, trading and changes in spreads or muni ratios.</li>
+    <li data-section="krd"><b>Key-rate durations</b> bump one key tenor by 25 bp at a time, fading linearly to the neighboring tenors. They add up to the portfolio's Treasury-equivalent duration, in which munis count at the modeled muni percentage.</li>
+    <li><b>Data.</b> Holdings, prices and returns are synthetic. Holdings are valued on each business day in the archive; performance is hypothetical and simulated separately.</li>
+  </ul>
+</details>
+<footer id="foot"></footer>
+
+<script id="portal-data" type="application/json">__PORTAL_DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("portal-data").textContent);
+const enabled = key => D.sections.includes(key);
+const PIDS = Object.keys(D.portfolios);
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const COLORS = { Treasury: "#0B2545", Muni: "#3E6C9C", Corporate: "#C9A227" };
+const CONFIG = { displayModeBar: false, responsive: true };
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const escapeText = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const $ = id => document.getElementById(id);
+
+// ---------- Formatting ----------
+const toUTC = iso => { const [y, m, d] = iso.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+const us = iso => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y.slice(2)}`; };
+const nice = iso => { const [y, m, d] = iso.split("-"); return `${MONTHS[+m - 1]} ${+d}, ${y}`; };
+const wk = iso => ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][new Date(toUTC(iso)).getUTCDay()];
+const money = v => (v < 0 ? "−$" : "$") + Math.abs(Math.round(v)).toLocaleString("en-US");
+const smoney = v => (v > 0 ? "+" : "") + money(v);
+const spct = (v, nd = 2) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(nd) + "%";
+const sbp = v => { const r = Math.round(v); return (r > 0 ? "+" : r < 0 ? "−" : "") + Math.abs(r) + " bp"; };
+const snum = (v, nd = 3) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(nd);
+const cls = v => v > 0.0005 ? "pos" : v < -0.0005 ? "neg" : "";
+
+// ---------- Bond math (mirrors scenarios.py) ----------
+const DAY = 86400000;
+function parts(iso) { const [y, m, d] = iso.split("-").map(Number); return { y, m, d }; }
+function addMonthsUTC(p, k) {            // like dateutil.relativedelta: clamp to month end
+  let m = p.m - 1 + k, y = p.y + Math.floor(m / 12);
+  m = ((m % 12) + 12) % 12;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return Date.UTC(y, m, Math.min(p.d, last));
+}
+const schedCache = new Map();
+function schedule(endIso, settle) {
+  const key = endIso + "|" + settle;
+  let s = schedCache.get(key);
+  if (s) return s;
+  const p = parts(endIso);
+  let k = 0;
+  while (addMonthsUTC(p, -6 * (k + 1)) > settle) k++;
+  const nxt = addMonthsUTC(p, -6 * k), prev = addMonthsUTC(p, -6 * (k + 1));
+  s = [k + 1, (nxt - settle) / (nxt - prev)];
+  schedCache.set(key, s);
+  return s;
+}
+function dirtyTo(endIso, cpn, y, settle) {
+  const [n, w] = schedule(endIso, settle);
+  const v = 1 / (1 + y / 2);
+  const annuity = Math.abs(1 - v) > 1e-12 ? v ** w * (1 - v ** n) / (1 - v) : n;
+  return cpn / 2 * annuity + 100 * v ** (n - 1 + w);
+}
+function dirtyWorst(pos, y, settle) {
+  let p = dirtyTo(pos.mat, pos.cpn, y, settle);
+  if (pos.call && toUTC(pos.call) > settle) p = Math.min(p, dirtyTo(pos.call, pos.cpn, y, settle));
+  return p;
+}
+function shiftAt(t, [s2, s10, s30]) {
+  if (t <= 2) return s2;
+  if (t <= 10) return s2 + (s10 - s2) * (t - 2) / 8;
+  if (t <= 30) return s10 + (s30 - s10) * (t - 10) / 20;
+  return s30;
+}
+
+// ---------- State ----------
+const DEFAULTS = () => ({ pid: PIDS.includes("LONG_DUR") ? "LONG_DUR" : PIDS[0], asOf: null, scen: "Parallel +100",
+                          custom: [50, 100, 150], beta: Math.round(D.muniBeta * 100), gStart: null, gEnd: null,
+                          hPeriod: "3M", hClass: "All", hQuery: "", hSort: "mv", hAsc: false, hSel: null });
+let state = DEFAULTS();
+const P = () => D.portfolios[state.pid];
+
+function positions() {                    // the holdings on the as-of date, joined to security data
+  const p = P(), settle = toUTC(state.asOf);
+  return p.rows[state.asOf].map(([si, par, y, px, mv, ed, md, by, cost]) => {
+    const s = p.secs[si];
+    const pos = { ...s, cost, par, y: y / 100, px, mv, ed, md, by, t: (toUTC(s.mat) - settle) / DAY / 365.25 };
+    pos.base = dirtyWorst(pos, pos.y, settle);
+    return pos;
+  });
+}
+const shockOf = name => name === "Custom" ? state.custom : D.scenarios[name];
+function scenarioRun(pos, shock) {        // $ change for each position, plus totals
+  const settle = toUTC(state.asOf), beta = state.beta / 100;
+  const mv = pos.reduce((a, p) => a + p.mv, 0);
+  const ytw = pos.reduce((a, p) => a + p.y * 100 * p.mv, 0) / mv;
+  const per = pos.map(p => {
+    const dy = shiftAt(p.t, shock) / 10000 * (p.cls === "Muni" ? beta : 1);
+    return p.par * (dirtyWorst(p, p.y + dy, settle) - p.base) / 100;
+  });
+  const change = per.reduce((a, b) => a + b, 0);
+  return { per, change, pct: 100 * change / mv, horizon: ytw + 100 * change / mv, mv, ytw };
+}
+function krd(pos) {                       // Treasury key-rate durations by asset class
+  const settle = toUTC(state.asOf), beta = state.beta / 100, K = D.keyTenors, bump = D.bumpBp / 10000;
+  const mv = pos.reduce((a, p) => a + p.mv, 0);
+  const out = {};
+  K.forEach((k, i) => {
+    const lo = i ? K[i - 1] : null, hi = i + 1 < K.length ? K[i + 1] : null;
+    const weight = t => t <= k ? (lo === null || t >= k ? 1 : Math.max(0, (t - lo) / (k - lo)))
+                               : (hi === null ? 1 : Math.max(0, (hi - t) / (hi - k)));
+    out[k] = { Treasury: 0, Muni: 0, Corporate: 0 };
+    pos.forEach(p => {
+      const dy = bump * weight(p.t) * (p.cls === "Muni" ? beta : 1);
+      if (!dy) return;
+      const up = dirtyWorst(p, p.y + dy, settle), dn = dirtyWorst(p, p.y - dy, settle);
+      out[k][p.cls] += p.par * (dn - up) / 100 / (2 * bump) / mv;
+    });
+  });
+  return out;
+}
+
+// ---------- Charts and export ----------
+function baseLayout(extra = {}) {
+  return Object.assign({
+    margin: { l: 58, r: 16, t: 10, b: 40 }, paper_bgcolor: "#fff", plot_bgcolor: "#fff",
+    font: { family: "Inter, -apple-system, Helvetica, Arial, sans-serif", size: 11, color: "#5C6B7A" },
+    hoverlabel: { bgcolor: "#fff", bordercolor: "#E4E7EB", font: { color: "#1F2933" } },
+    xaxis: { showgrid: false, linecolor: "#CBD2D9", ticks: "outside", tickcolor: "#CBD2D9", automargin: true },
+    yaxis: { gridcolor: "#EEF0F3", zerolinecolor: "#9AA5B1", automargin: true, tickformat: ",~f" },
+    legend: { orientation: "h", y: -0.18, x: 0, font: { size: 11 } }, showlegend: false, bargap: 0.35,
+  }, extra);
+}
+function card(parent, title, cls = "") {
+  const c = el("div", "card " + cls,
+    `<div class="card-head"><div><h3>${title}</h3><div class="card-sub"></div></div><div class="card-tools"></div></div><div class="chart"></div>`);
+  parent.appendChild(c);
+  return c;
+}
+function plot(c, traces, layout, extra = {}) {
+  const gd = c.querySelector(".chart");
+  if (c !== cards.shift || $("assumptions").open) Plotly.react(gd, traces, layout, CONFIG);
+  c._spec = { traces, layout, ...extra };
+  if (!c.querySelector(".expand")) {
+    const b = el("button", "expand", "⤢ Expand");
+    b.title = "Open this chart on its own and export it as an image or a PDF page";
+    b.onclick = () => openModal(c);
+    c.querySelector(".card-tools").appendChild(b);
+    const h = c.querySelector("h3");
+    h.classList.add("clickable"); h.title = "Open on its own"; h.onclick = () => openModal(c);
+  }
+}
+// Value-axis range with headroom so labels outside the bars never collide with the axis labels
+function padRange(vals, f = 0.28) {
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), span = (hi - lo) || 1;
+  return [lo < 0 ? lo - span * f : 0, hi > 0 ? hi + span * f : 0];
+}
+const title = c => c.querySelector("h3").textContent;
+const sub = c => c.querySelector(".card-sub").textContent;
+const ascii = t => t.replace(/[−–]/g, "-").replace(/→/g, "to").replace(/±/g, "+/-").replace(/·/g, "|").replace(/\s+/g, " ").trim();
+const footText = () => `UO Capital | ${D.client} | ${P().name} | Holdings as of ${us(state.asOf)} | Hypothetical analysis for illustration; not investment advice.`;
+const slug = t => t.replace(/[^A-Za-z0-9]+/g, " ").trim();
+const fileBase = c => `UO Capital. ${P().strategy}. ${slug(title(c))}. ${us(state.asOf).replace(/\//g, ".")}`;
+
+let modalCard = null;
+function openModal(c) {
+  if (!c._spec) return;
+  modalCard = c;
+  $("m-title").textContent = title(c);
+  $("m-sub").textContent = sub(c);
+  $("m-foot").textContent = footText();
+  $("modal").classList.add("open");
+  const layout = JSON.parse(JSON.stringify(c._spec.layout));
+  layout.font = { ...layout.font, size: 13 };
+  Plotly.newPlot("m-chart", JSON.parse(JSON.stringify(c._spec.traces)), layout, CONFIG).then(gd => Plotly.Plots.resize(gd));
+}
+function closeModal() { $("modal").classList.remove("open"); Plotly.purge("m-chart"); modalCard = null; }
+
+let pdfLib = null;
+function loadPdf() {
+  return pdfLib ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js";
+    s.onload = resolve; s.onerror = () => { pdfLib = null; reject(new Error("The PDF library could not load (needs internet).")); };
+    document.head.appendChild(s);
+  });
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 3500); }
+
+// Branded landscape pages: header, subtitle, chart image, and the chart's table (below it when short,
+// on a following page when long)
+function pageFrame(doc, heading, subtitle) {
+  const W = 13.333;
+  doc.setFillColor(11, 37, 69); doc.rect(0, 0, W, 0.95, "F");
+  doc.setFillColor(201, 162, 39); doc.rect(0, 0.95, W, 0.05, "F");
+  doc.setFont("helvetica", "bold"); doc.setFontSize(21); doc.setTextColor(255, 255, 255);
+  doc.text(ascii(heading), 0.5, 0.6);
+  doc.setFontSize(12); doc.setTextColor(201, 162, 39); doc.text("UO CAPITAL", W - 0.5, 0.45, { align: "right" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(200, 210, 222);
+  doc.text(ascii(`${D.client} | ${P().name}`), W - 0.5, 0.72, { align: "right" });
+  doc.setFontSize(11); doc.setTextColor(92, 107, 122);
+  doc.text(ascii(subtitle), 0.5, 1.3, { maxWidth: 12.3 });
+  doc.setFontSize(8); doc.setTextColor(138, 150, 163);
+  doc.text(ascii(footText()), 0.5, 7.25);
+}
+function drawTable(doc, t, top, rowH, size, first = 3.0) {
+  const left = 0.5, width = 12.33, n = t.head.length, colW = (width - first) / (n - 1);
+  const x = j => j ? left + first + colW * j - 0.1 : left + 0.1;
+  doc.setFontSize(size);
+  doc.setFont("helvetica", "bold"); doc.setTextColor(92, 107, 122);
+  t.head.forEach((h, j) => doc.text(ascii(h), x(j), top + rowH * 0.65, { align: j ? "right" : "left" }));
+  doc.setDrawColor(203, 210, 217); doc.setLineWidth(0.01); doc.line(left, top + rowH, left + width, top + rowH);
+  t.rows.forEach((r, i) => {
+    const y = top + rowH * (i + 1);
+    const bold = t.highlight === i || r[0] === "Total" || String(r[0]).startsWith("Total");
+    if (t.highlight === i) { doc.setFillColor(251, 246, 230); doc.rect(left, y, width, rowH, "F"); }
+    doc.setFont("helvetica", bold ? "bold" : "normal"); doc.setTextColor(31, 41, 51);
+    r.forEach((v, j) => doc.text(ascii(String(v)), x(j), y + rowH * 0.65, { align: j ? "right" : "left" }));
+    doc.setDrawColor(228, 231, 235); doc.line(left, y + rowH, left + width, y + rowH);
+  });
+}
+async function pdfPage(doc, c, first) {
+  const spec = c._spec, t = spec.table, inline = t && t.rows.length <= 6;
+  if (spec.tableOnly) {                     // a table across as many pages as it needs, 18 rows each
+    for (let i = 0; i < t.rows.length; i += 18) {
+      if (!first || i) doc.addPage([13.333, 7.5], "landscape");
+      const part = { ...t, rows: t.rows.slice(i, i + 18).concat(i + 18 >= t.rows.length && t.total ? [t.total] : []) };
+      pageFrame(doc, title(c) + (t.rows.length > 18 ? ` (${i / 18 + 1} of ${Math.ceil(t.rows.length / 18)})` : ""), sub(c));
+      drawTable(doc, part, 1.5, Math.min(0.29, 5.6 / (part.rows.length + 1)), 8, spec.firstCol);
+    }
+    return;
+  }
+  const H = inline ? 500 : 640;
+  const gd = el("div"); gd.style.cssText = `position:fixed;left:-9999px;top:0;width:1500px;height:${H}px`;
+  document.body.appendChild(gd);
+  const layout = JSON.parse(JSON.stringify(spec.layout)); layout.font = { ...layout.font, size: 14 };
+  await Plotly.newPlot(gd, JSON.parse(JSON.stringify(spec.traces)), layout, { staticPlot: true });
+  const img = await Plotly.toImage(gd, { format: "jpeg", width: 1500, height: H, scale: 2 });
+  Plotly.purge(gd); gd.remove();
+  if (!first) doc.addPage([13.333, 7.5], "landscape");
+  pageFrame(doc, title(c), sub(c));
+  const h = 12.33 * H / 1500;
+  doc.addImage(img, "JPEG", 0.5, 1.45, 12.33, h, undefined, "FAST");
+  if (!t) return;
+  if (inline) return drawTable(doc, t, 1.55 + h, 0.25, 9);
+  doc.addPage([13.333, 7.5], "landscape");
+  pageFrame(doc, title(c) + " (table)", sub(c));
+  drawTable(doc, t, 1.55, Math.min(0.36, 5.4 / (t.rows.length + 1)), 11);
+}
+async function exportPdf(cards, name) {
+  try { await loadPdf(); } catch (e) { return toast(e.message); }
+  const doc = new window.jspdf.jsPDF({ orientation: "landscape", unit: "in", format: [13.333, 7.5] });
+  for (let i = 0; i < cards.length; i++) await pdfPage(doc, cards[i], i === 0);
+  doc.save(name + ".pdf");
+}
+async function exportModal(kind) {
+  const c = modalCard;
+  if (c._spec.tableOnly) return exportPdf([c], fileBase(c));
+  if (kind === "png") return Plotly.downloadImage("m-chart", { format: "png", width: 1600, height: 760, scale: 2, filename: fileBase(c) });
+  return exportPdf([c], fileBase(c));
+}
+
+// ---------- Sections ----------
+function renderSnapshot(pos) {
+  const p = P(), settle = toUTC(state.asOf);
+  const mv = pos.reduce((a, x) => a + x.mv, 0);
+  const w = f => pos.reduce((a, x) => a + f(x) * x.mv, 0) / mv;
+  const ytw = w(x => x.y * 100), ed = w(x => x.ed);
+  const d = 25 / 10000;                                     // effective convexity: +/- 25 bp, full repricing
+  const conv = pos.reduce((a, x) => {
+    const up = dirtyWorst(x, x.y + d, settle), dn = dirtyWorst(x, x.y - d, settle);
+    return a + (up + dn - 2 * x.base) / (x.base * d * d) * x.mv;
+  }, 0) / mv / 100;
+  const dv01 = (scenarioRun(pos, [-1, -1, -1]).change - scenarioRun(pos, [1, 1, 1]).change) / 2;
+  const tiles = [
+    ["Market value", money(mv), `${pos.length} positions`],
+    ["Yield to worst", ytw.toFixed(2) + "%", "Market-value weighted"],
+    ["Effective duration", ed.toFixed(2), "Years, call-adjusted"],
+    ["Effective convexity", conv.toFixed(2), conv < 0 ? "Negative: callable bonds" : "±25 bp, full repricing (÷100)"],
+    ["DV01", money(dv01), "Per 1 bp parallel Treasury move"],
+    ["Book yield", w(x => x.by).toFixed(2) + "%", "At purchase"],
+  ];
+  $("tiles").innerHTML = tiles.map(([k, v, s]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  $("snap-hint").textContent = `${p.name} · holdings as of ${wk(state.asOf)} ${nice(state.asOf)}`;
+}
+
+const SCEN_NAMES = Object.keys(D.scenarios);
+const PAR_NAMES = SCEN_NAMES.filter(n => n.startsWith("Parallel"));
+const CURVE_NAMES = SCEN_NAMES.filter(n => !n.startsWith("Parallel") && n !== "No change");
+const shortName = n => n.replace("Parallel ", "");
+const shockText = s => `2Y ${sbp(s[0])}, 10Y ${sbp(s[1])}, 30Y ${sbp(s[2])}`;
+let cards = {};
+
+function buildScenarioControls() {
+  const mk = (box, names, label) => {
+    box.innerHTML = "";
+    names.forEach(n => {
+      const b = el("button", "", label(n)); b.dataset.s = n; b.title = shockText(D.scenarios[n]);
+      b.onclick = () => { state.scen = n; render(); };
+      box.appendChild(b);
+    });
+  };
+  mk($("seg-par"), PAR_NAMES, n => shortName(n) + " bp");
+  mk($("seg-curve"), CURVE_NAMES, n => n);
+  $("btn-custom").onclick = () => { state.scen = "Custom"; render(); };
+  $("btn-none").onclick = () => { state.scen = "No change"; render(); };
+  [["s2", 0], ["s10", 1], ["s30", 2]].forEach(([id, i]) => {
+    $(id).oninput = e => { state.custom[i] = +e.target.value; state.scen = "Custom"; render(); };
+  });
+  $("beta").onchange = e => {
+    const v = Math.max(0, Math.min(150, +e.target.value || 0));
+    state.beta = v; render();
+  };
+}
+
+function renderScenarios(pos) {
+  document.querySelectorAll("#seg-par button, #seg-curve button").forEach(b => b.classList.toggle("on", b.dataset.s === state.scen));
+  $("btn-custom").classList.toggle("on", state.scen === "Custom");
+  $("btn-none").classList.toggle("on", state.scen === "No change");
+  $("custom").classList.toggle("show", state.scen === "Custom");
+  [["s2", "r2", 0], ["s10", "r10", 1], ["s30", "r30", 2]].forEach(([s, r, i]) => { $(s).value = state.custom[i]; $(r).textContent = sbp(state.custom[i]); });
+  $("beta").value = state.beta;
+
+  const names = [...SCEN_NAMES, "Custom"];
+  const runs = Object.fromEntries(names.map(n => [n, scenarioRun(pos, shockOf(n))]));
+  const sel = runs[state.scen], shock = shockOf(state.scen);
+  const g = $("scen-grid");
+  if (!cards.table) {
+    cards.table = card(g, "Scenario summary", "wide");
+    cards.table.querySelector(".chart").remove();
+    cards.table.appendChild(el("div", "table-wrap"));
+    cards.bars = card(g, "Price impact by scenario", "wide"); cards.bars.querySelector(".chart").classList.add("tall");
+    cards.cls = card(g, "Impact by asset class");
+    cards.bucket = card(g, "Impact by maturity");
+    cards.shift = card($("shift-grid"), "Treasury shift by maturity", "wide"); cards.shift.querySelector(".chart").classList.add("short");
+  }
+  // Summary table: every scenario, the selected one highlighted; click a row to select it
+  const rowsHtml = names.map((n, i) => {
+    const r = runs[n], s = shockOf(n);
+    const sep = n === PAR_NAMES[0] || n === CURVE_NAMES[0] || n === "Custom" ? " sep" : "";
+    return `<tr data-s="${n}" class="${n === state.scen ? "sel" : ""}${sep}"><td>${n === "Custom" ? "Custom (sliders)" : n}</td>
+      <td>${sbp(s[0])}</td><td>${sbp(s[1])}</td><td>${sbp(s[2])}</td>
+      <td class="${cls(r.change)}">${smoney(r.change)}</td><td class="${cls(r.pct)}">${spct(r.pct)}</td>
+      <td class="${cls(r.horizon)}">${spct(r.horizon)}</td></tr>`;
+  }).join("");
+  cards.table.querySelector(".card-sub").textContent =
+    `${P().name} · market value ${money(sel.mv)} · yield to worst ${sel.ytw.toFixed(2)}% · click a row to see its detail below`;
+  cards.table.querySelector(".table-wrap").innerHTML = `<table><thead><tr><th>Scenario</th><th>2Y</th><th>10Y</th><th>30Y</th>
+    <th>Change in market value</th><th>Change %</th><th>Est. 12-month return</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+  cards.table.querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => { state.scen = tr.dataset.s; render(); });
+
+  // All scenarios as bars, with the table attached for the PDF page
+  const shown = names.filter(n => n !== "Custom" || state.scen === "Custom");
+  const ys = shown.map(n => runs[n].pct);
+  plot(cards.bars, [{
+    type: "bar", x: shown.map(n => n === "Custom" || n === "No change" ? n : n.replace("Parallel ", "") + (n.startsWith("Parallel") ? " bp" : "")), y: ys,
+    marker: { color: ys.map(v => v >= 0 ? "#1E7B4A" : "#B42318"), opacity: shown.map(n => n === state.scen ? 1 : 0.55),
+              line: { color: shown.map(n => n === state.scen ? "#C9A227" : "rgba(0,0,0,0)"), width: 3 } },
+    text: shown.map(n => spct(runs[n].pct)), textposition: "outside", cliponaxis: false,
+    hovertemplate: "%{x}<br>%{text} · %{customdata}<extra></extra>", customdata: shown.map(n => smoney(runs[n].change)),
+  }], baseLayout({ yaxis: { ...baseLayout().yaxis, ticksuffix: "%", range: padRange(ys, 0.12), title: { text: "Change in market value", font: { size: 11 } } },
+                   margin: { l: 70, r: 16, t: 24, b: 50 } }),
+  { table: { head: ["Scenario", "2Y", "10Y", "30Y", "Change $", "Change %", "Est. 12-mo return"],
+             rows: shown.map(n => { const r = runs[n], s = shockOf(n); return [n, sbp(s[0]), sbp(s[1]), sbp(s[2]), smoney(r.change), spct(r.pct), spct(r.horizon)]; }),
+             highlight: shown.indexOf(state.scen) } });
+  cards.bars.querySelector(".card-sub").textContent = `Instantaneous change in market value · ${P().name} · selected: ${state.scen}`;
+
+  // Selected scenario: shift profile
+  const ts = Array.from({ length: 61 }, (_, i) => i / 2);
+  const beta = state.beta / 100;
+  plot(cards.shift, [
+    { type: "scatter", mode: "lines", name: "Treasury", x: ts, y: ts.map(t => shiftAt(t, shock)), line: { color: "#0B2545", width: 2.5 },
+      hovertemplate: "%{x}y: %{y:.0f} bp<extra>Treasury</extra>" },
+    { type: "scatter", mode: "lines", name: `Muni (${state.beta}%)`, x: ts, y: ts.map(t => shiftAt(t, shock) * beta), line: { color: "#3E6C9C", width: 2, dash: "dash" },
+      hovertemplate: "%{x}y: %{y:.0f} bp<extra>Muni</extra>" },
+  ], baseLayout({ showlegend: true, xaxis: { ...baseLayout().xaxis, title: { text: "Years to maturity", font: { size: 11 } }, dtick: 5 },
+                  yaxis: { ...baseLayout().yaxis, ticksuffix: " bp", rangemode: "tozero" } }));
+  cards.shift.querySelector(".card-sub").textContent = `${state.scen}: ${shockText(shock)} · corporate spreads held constant`;
+
+  // By asset class and by maturity
+  const groupBy = keyOf => {
+    const m = new Map();
+    pos.forEach((p, i) => { const k = keyOf(p); const g = m.get(k) || { chg: 0, mv: 0 }; g.chg += sel.per[i]; g.mv += p.mv; m.set(k, g); });
+    return m;
+  };
+  const barCard = (c, labels, m, colorOf) => {
+    const xs = labels.filter(l => m.has(l));
+    plot(c, [{ type: "bar", x: xs, y: xs.map(l => m.get(l).chg), marker: { color: xs.map(colorOf) },
+               text: xs.map(l => `${smoney(m.get(l).chg)}<br>${spct(100 * m.get(l).chg / m.get(l).mv)}`), textposition: "outside", cliponaxis: false,
+               hovertemplate: "%{x}: %{text}<extra></extra>" }],
+         baseLayout({ yaxis: { ...baseLayout().yaxis, tickprefix: "$", tickformat: "~s", range: padRange(xs.map(l => m.get(l).chg)) },
+                      margin: { l: 58, r: 16, t: 14, b: 40 } }));
+  };
+  barCard(cards.cls, ["Treasury", "Muni", "Corporate"], groupBy(p => p.cls), l => COLORS[l]);
+  cards.cls.querySelector(".card-sub").textContent = `${state.scen} · change in market value, and % of each sleeve`;
+  const B = ["0–2 yrs", "2–5 yrs", "5–10 yrs", "10–20 yrs", "20+ yrs"];
+  const bucket = p => p.t < 2 ? B[0] : p.t < 5 ? B[1] : p.t < 10 ? B[2] : p.t < 20 ? B[3] : B[4];
+  barCard(cards.bucket, B, groupBy(bucket), () => "#13315C");
+  cards.bucket.querySelector(".card-sub").textContent = `${state.scen} · by years to maturity`;
+}
+
+function renderKrd(pos) {
+  const k = krd(pos), K = D.keyTenors, g = $("krd-grid");
+  if (!cards.krd) cards.krd = card(g, "Key-rate durations", "wide");
+  const total = K.reduce((a, t) => a + k[t].Treasury + k[t].Muni + k[t].Corporate, 0);
+  plot(cards.krd, ["Treasury", "Muni", "Corporate"].map(c => ({
+    type: "bar", name: c, x: K.map(t => t + "Y"), y: K.map(t => k[t][c]), marker: { color: COLORS[c] },
+    hovertemplate: `%{x} · ${c}: %{y:.2f}<extra></extra>`,
+  })), baseLayout({ barmode: "relative", showlegend: true, yaxis: { ...baseLayout().yaxis, title: { text: "Years", font: { size: 11 } }, tickformat: ".1f" } }),
+  { table: { head: ["Key tenor", ...K.map(t => t + "Y"), "Total"],
+             rows: ["Treasury", "Muni", "Corporate"].map(c => [c, ...K.map(t => k[t][c].toFixed(2)), K.reduce((a, t) => a + k[t][c], 0).toFixed(2)])
+               .concat([["Total", ...K.map(t => (k[t].Treasury + k[t].Muni + k[t].Corporate).toFixed(2)), total.toFixed(2)]]) } });
+  cards.krd.querySelector(".card-sub").textContent =
+    `Treasury-equivalent duration ${total.toFixed(2)} years (munis at ${state.beta}% of Treasury moves) · 25 bp bumps, full repricing`;
+}
+
+// ---------- Performance with adjustable dates ----------
+function monthEnd(iso) { const p = parts(iso); return new Date(Date.UTC(p.y, p.m - 1, 0)).toISOString().slice(0, 10); }  // previous month's end
+function perfSeries() {
+  const rows = P().perf.filter(r => r[0] <= state.asOf);
+  if (!rows.length) return null;
+  return { rows, starts: [monthEnd(rows[0][0]), ...rows.map(r => r[0])], ends: rows.map(r => r[0]) };
+}
+function renderReturns() {
+  if (!cards.returns) {
+    cards.returns = card($("returns-grid"), "Performance", "wide");
+    cards.returns.querySelector(".chart").className = "table-wrap";
+  }
+  const box = cards.returns.querySelector(".table-wrap");
+  const sub = cards.returns.querySelector(".card-sub");
+  const series = perfSeries();
+  box.replaceChildren();
+  cards.returns._spec = null;
+  if (!series) { sub.textContent = "No monthly returns available for this date."; return; }
+  const { rows } = series, end = rows.at(-1)[0];
+  sub.textContent = "Through " + nice(end) + " · Returns over one year are annualized";
+  const { y, m } = parts(end);
+  const year = rows.filter(r => parts(r[0]).y === y);
+  const quarter = year.filter(r => Math.floor((parts(r[0]).m - 1) / 3) === Math.floor((m - 1) / 3));
+  const periods = [rows.slice(-1), quarter, year, ...[12, 36, 60, 120].map(n =>
+    rows.length >= n ? rows.slice(-n) : null), rows];
+  const returns = col => periods.map(period => period && (
+    period.reduce((v, r) => v * (1 + r[col]), 1) ** Math.min(1, 12 / period.length) - 1));
+  const port = returns(1), bench = returns(2);
+  const excess = port.map((v, i) => v == null ? null : v - bench[i]);
+  const table = document.createElement("table");
+  const header = table.createTHead().insertRow();
+  for (const label of ["Return", "MTD", "QTD", "YTD", "1 Yr", "3 Yr", "5 Yr", "10 Yr", "Since inception"]) {
+    header.appendChild(el("th")).textContent = label;
+  }
+  const body = table.createTBody();
+  for (const [name, values] of [[P().name, port], [P().bench || "Benchmark", bench], ["Excess return", excess]]) {
+    const row = body.insertRow();
+    row.insertCell().textContent = name;
+    for (const value of values) row.insertCell().textContent = value == null ? "—" : (100 * value).toFixed(2) + "%";
+  }
+  box.appendChild(table);
+  const cells = row => Array.from(row.cells, c => c.textContent);
+  cards.returns._spec = { tableOnly: true, table: { head: cells(header), rows: Array.from(body.rows, cells) } };
+}
+function renderPerf() {
+  const g = $("perf-grid"), s = perfSeries();
+  if (!cards.growth) {
+    cards.growth = card(g, "Growth of $10,000", "wide");
+    cards.growth.querySelector(".chart").classList.add("tall");
+    const tools = cards.growth.querySelector(".card-tools");
+    tools.insertAdjacentHTML("afterbegin", `<span class="lbl">From</span><select id="g-start"></select><span class="lbl">to</span><select id="g-end"></select>
+      <div class="seg" id="g-pre"></div>`);
+    ["1Y", "3Y", "5Y", "10Y", "Inception"].forEach(k => {
+      const b = el("button", "", k === "Inception" ? "Since inception" : k); b.dataset.k = k;
+      b.onclick = () => { const ss = perfSeries(); if (!ss) return; const end = state.gEnd ?? ss.ends.at(-1);
+        if (k === "Inception") state.gStart = ss.starts[0];
+        else { const p = parts(end); const back = new Date(Date.UTC(p.y - parseInt(k), p.m, 0)).toISOString().slice(0, 10);
+               state.gStart = ss.starts.includes(back) ? back : ss.starts[0]; }
+        state.gEnd = end; render(); };
+      $("g-pre").appendChild(b);
+    });
+    $("g-start").onchange = e => { state.gStart = e.target.value; render(); };
+    $("g-end").onchange = e => { state.gEnd = e.target.value; render(); };
+    cards.growth.appendChild(el("div", "stats"));
+  }
+  const cardEl = cards.growth, chart = cardEl.querySelector(".chart");
+  cardEl.querySelectorAll("button, select").forEach(control => control.disabled = !s);
+  chart.hidden = !s;
+  if (!s) {
+    if (modalCard === cardEl) closeModal();
+    if (cardEl._spec) Plotly.purge(chart);
+    cardEl._spec = null;
+    state.gStart = state.gEnd = null;
+    $("g-start").replaceChildren();
+    $("g-end").replaceChildren();
+    $("g-pre").querySelectorAll("button").forEach(b => b.classList.remove("on"));
+    cardEl.querySelector(".stats").replaceChildren();
+    cardEl.querySelector(".card-sub").textContent = "No performance history for this date.";
+    return;
+  }
+  let end = state.gEnd && s.ends.includes(state.gEnd) ? state.gEnd : s.ends.at(-1);
+  let start = state.gStart && s.starts.includes(state.gStart) ? state.gStart : s.starts[0];
+  if (start >= end) start = s.starts[Math.max(0, s.starts.indexOf(end) - 12)];
+  const label = iso => { const [y, m] = iso.split("-"); return `${MONTHS[+m - 1]} ${y}`; };
+  $("g-start").innerHTML = s.starts.filter(x => x < end).map(x => `<option value="${x}" ${x === start ? "selected" : ""}>${x === s.starts[0] ? "Inception (" + label(x) + ")" : label(x)}</option>`).join("");
+  $("g-end").innerHTML = s.ends.filter(x => x > start).map(x => `<option value="${x}" ${x === end ? "selected" : ""}>${label(x)}</option>`).join("");
+  const win = s.rows.filter(r => r[0] > start && r[0] <= end);
+  let a = 10000, b = 10000;
+  const xs = [start], pa = [a], pb = [b];
+  win.forEach(r => { a *= 1 + r[1]; b *= 1 + r[2]; xs.push(r[0]); pa.push(a); pb.push(b); });
+  const n = win.length, ann = v => n >= 12 ? ((v / 10000) ** (12 / n) - 1) * 100 : null;
+  document.querySelectorAll("#g-pre button").forEach(btn => btn.classList.toggle("on",
+    btn.dataset.k === "Inception" ? start === s.starts[0] && end === s.ends.at(-1)
+      : (() => { const p = parts(end); return start === new Date(Date.UTC(p.y - parseInt(btn.dataset.k), p.m, 0)).toISOString().slice(0, 10); })()));
+  plot(cards.growth, [
+    { type: "scatter", mode: "lines", name: escapeText(P().name), x: xs, y: pa, line: { color: "#0B2545", width: 2.5 }, hovertemplate: "%{x|%b %Y}: $%{y:,.0f}<extra>Portfolio</extra>" },
+    { type: "scatter", mode: "lines", name: escapeText(P().bench || "Benchmark"), x: xs, y: pb, line: { color: "#C9A227", width: 2 }, hovertemplate: "%{x|%b %Y}: $%{y:,.0f}<extra>Benchmark</extra>" },
+  ], baseLayout({ showlegend: true, hovermode: "x unified",
+                  xaxis: { ...baseLayout().xaxis, type: "date", tickformat: "%b %y", tickangle: n > 36 ? -90 : 0, nticks: 30 },
+                  yaxis: { ...baseLayout().yaxis, tickprefix: "$", tickformat: ",.0f" } }));
+  const cumA = (a / 10000 - 1) * 100, cumB = (b / 10000 - 1) * 100;
+  cards.growth.querySelector(".card-sub").textContent = `${label(start)} to ${label(end)} · ${n} months · portfolio vs. ${P().bench || "benchmark"}`;
+  const stat = (k, v) => `<div>${k}<b class="${cls(v ?? 0)}">${v == null ? "—" : spct(v)}</b></div>`;
+  cards.growth.querySelector(".stats").innerHTML =
+    `<div>Ending value<b>${money(a)}</b></div>${stat("Cumulative return", cumA)}${stat("Benchmark", cumB)}${stat("Excess", cumA - cumB)}` +
+    `${stat("Annualized", ann(a))}${stat("Benchmark annualized", ann(b))}`;
+}
+
+// ---------- Holdings and drill-down ----------
+const histCache = new Map();
+function history(si) {                    // [[day, yield %, price, market value]] for one security across the archive
+  const key = state.pid + "|" + si;
+  if (histCache.has(key)) return histCache.get(key);
+  const p = P(), out = [];
+  for (const d of p.days) {
+    const r = p.rows[d].find(x => x[0] === si);
+    if (r) out.push([d, r[2], r[3], r[4]]);
+  }
+  histCache.set(key, out);
+  return out;
+}
+function accrued(pos, iso) {
+  const [, w] = schedule(pos.mat, toUTC(iso));
+  return pos.cpn / 2 * (1 - w);
+}
+function couponsBetween(pos, a, b) {      // coupons paid after day a, up to and including day b
+  const p = parts(pos.mat), A = toUTC(a), B = toUTC(b);
+  let n = 0;
+  for (let k = 0; ; k++) {
+    const d = addMonthsUTC(p, -6 * k);
+    if (d <= A) break;
+    if (d <= B) n++;
+  }
+  return n * pos.cpn / 2;
+}
+function periodTarget() {                 // the period's start date, before snapping to the archive
+  const a = parts(state.asOf);
+  if (state.hPeriod === "1M") return new Date(addMonthsUTC(a, -1)).toISOString().slice(0, 10);
+  if (state.hPeriod === "3M") return new Date(addMonthsUTC(a, -3)).toISOString().slice(0, 10);
+  if (state.hPeriod === "YTD") return `${a.y - 1}-12-31`;
+  return null;                            // since purchase
+}
+function holdingPeriod(pos) {             // start row, end row and returns over the selected period
+  const h = history(pos.si), end = h.findIndex(r => r[0] === state.asOf);
+  const target = periodTarget();
+  let i = 0;
+  if (target) { while (i + 1 <= end && h[i + 1][0] <= target) i++; }
+  // Book yield and clean cost describe acquisition even before the first archived quote.
+  const s = !target || pos.bought > target ? [pos.bought, pos.by, pos.cost] : h[i];
+  const e = h[end];
+  const ai0 = accrued(pos, s[0]), ai1 = accrued(pos, e[0]), cp = couponsBetween(pos, s[0], e[0]);
+  return { initial: pos.par * (s[2] + ai0) / 100, start: s[0], y0: s[1], px0: s[2], dy: (e[1] - s[1]) * 100, dpx: e[2] - s[2],
+           ret: 100 * (e[2] + ai1 + cp - s[2] - ai0) / (s[2] + ai0), partial: target && s[0] > target };
+}
+// Current holdings at constant par. Different entry dates have no common return horizon.
+function totalReturn(rows) {
+  if (!rows.length || rows.some(r => r.per.start !== rows[0].per.start)) return null;
+  const initial = rows.reduce((a, r) => a + r.per.initial, 0);
+  return rows.reduce((a, r) => a + r.per.initial * r.per.ret, 0) / initial;
+}
+const HCOLS = [
+  ["sec", "Security", r => r.issuer, r => `${escapeText(r.issuer)}<small>${escapeText(r.id)} · ${escapeText(r.rating)} · ${escapeText(r.sector)}</small>`],
+  ["cls", "Class", r => r.cls, r => escapeText(r.cls)], ["cpn", "Coupon", r => r.cpn, r => r.cpn.toFixed(3)],
+  ["mat", "Maturity", r => r.mat, r => us(r.mat) + (r.call ? `<small>call ${us(r.call)}</small>` : "")],
+  ["par", "Par", r => r.par, r => money(r.par)],
+  ["px", "Price", r => r.px, r => r.px.toFixed(3)], ["dpx", "Δ Price", r => r.per.dpx, r => `<span class="${cls(r.per.dpx)}">${snum(r.per.dpx)}</span>`],
+  ["y", "Yield", r => r.y, r => (r.y * 100).toFixed(2) + "%"], ["dy", "Δ Yield", r => r.per.dy, r => `<span class="${cls(-r.per.dy)}">${sbp(r.per.dy)}</span>`],
+  ["by", "Book yield", r => r.by, r => r.by.toFixed(2) + "%"], ["mv", "Market value", r => r.mv, r => money(r.mv)],
+  ["gl", "Unrealized G/L", r => r.gl, r => r.gl == null ? "—" : `<span class="${cls(r.gl)}">${smoney(r.gl)}</span>`],
+  ["ret", "Total return", r => r.per.ret, r => `<span class="${cls(r.per.ret)}">${spct(r.per.ret)}</span>${r.per.partial ? `<small>from ${us(r.per.start)}</small>` : ""}`],
+  ["ed", "Eff. dur", r => r.ed, r => r.ed.toFixed(2)],
+  ["scen", "Scenario", r => r.scen, r => `<span class="${cls(r.scen)}">${smoney(r.scen)}</span>`],
+].filter(column => column[0] !== "scen" || enabled("scen"));
+function renderHoldings(pos) {
+  const g = $("hold-grid");
+  if (!cards.holdings) {
+    cards.holdings = card(g, "Holdings", "wide");
+    cards.holdings.querySelector(".chart").remove();
+    cards.holdings.insertAdjacentHTML("beforeend", `<div class="hold-tools">
+        <span class="lbl">Change over</span><div class="seg" id="h-period"></div>
+        <span class="lbl">Show</span><div class="seg" id="h-class"></div>
+        <input type="search" id="h-query" placeholder="Search issuer or ID">
+      </div><div class="hold-scroll"><table id="hold-table"></table></div>`);
+    [["1M", "1 month"], ["3M", "3 months"], ["YTD", "YTD"], ["SP", "Since purchase"]].forEach(([k, t]) => {
+      const b = el("button", "", t); b.dataset.k = k; b.onclick = () => { state.hPeriod = k; render(); }; $("h-period").appendChild(b);
+    });
+    ["All", "Treasury", "Muni", "Corporate"].forEach(k => {
+      const b = el("button", "", k); b.dataset.k = k; b.onclick = () => { state.hClass = k; render(); }; $("h-class").appendChild(b);
+    });
+    $("h-query").oninput = e => { state.hQuery = e.target.value; render(); };
+    const pdf = el("button", "expand", "⬇ PDF");
+    pdf.title = "Export the holdings table as branded PDF pages";
+    pdf.onclick = () => exportPdf([cards.holdings], fileBase(cards.holdings));
+    cards.holdings.querySelector(".card-tools").appendChild(pdf);
+    cards.detail = card(g, "Holding detail", "wide");
+    cards.detail.querySelector(".chart").insertAdjacentHTML("beforebegin", `<div class="detail-tiles"></div>`);
+  }
+  document.querySelectorAll("#h-period button").forEach(b => b.classList.toggle("on", b.dataset.k === state.hPeriod));
+  document.querySelectorAll("#h-class button").forEach(b => b.classList.toggle("on", b.dataset.k === state.hClass));
+  if ($("h-query").value !== state.hQuery) $("h-query").value = state.hQuery;
+
+  const run = enabled("scen") ? scenarioRun(pos, shockOf(state.scen)) : null;
+  const sis = P().rows[state.asOf].map(r => r[0]);
+  let rows = pos.map((p, i) => ({ ...p, si: sis[i], scen: run?.per[i],
+                                  gl: p.cost == null ? null : p.par * (p.px - p.cost) / 100 }));
+  rows.forEach(r => r.per = holdingPeriod(r));
+  const q = state.hQuery.trim().toLowerCase();
+  const shown = rows.filter(r => (state.hClass === "All" || r.cls === state.hClass) &&
+                                 (!q || (r.issuer + " " + r.id + " " + r.sector).toLowerCase().includes(q)));
+  const col = HCOLS.find(c => c[0] === state.hSort) || HCOLS.find(c => c[0] === "mv");
+  shown.sort((a, b) => { const x = col[2](a), y = col[2](b); const c = x < y ? -1 : x > y ? 1 : 0; return state.hAsc ? c : -c; });
+  const mv = shown.reduce((a, r) => a + r.mv, 0), w = f => shown.reduce((a, r) => a + f(r) * r.mv, 0) / (mv || 1);
+  const sum = f => shown.reduce((a, r) => a + (f(r) ?? 0), 0);
+  const total = totalReturn(shown);
+  const totalLabel = total == null ? "—" : spct(total);
+  const shortened = shown.some(r => r.per.partial);
+  const periodName = { "1M": "1 month", "3M": "3 months", YTD: "year to date", SP: "since purchase" }[state.hPeriod];
+  const detailPeriod = r => r.per.partial ? "since " + us(r.per.start) : periodName;
+  $("hold-table").innerHTML = `<thead><tr>${HCOLS.map(c => `<th data-k="${c[0]}" class="${c[0] === state.hSort ? "sorted" + (state.hAsc ? " asc" : "") : ""}">${c[0] === "scen" ? state.scen : c[1]}</th>`).join("")}</tr></thead>
+    <tbody>${shown.map(r => `<tr data-si="${r.si}" class="${r.si === state.hSel ? "sel" : ""}">${HCOLS.map(c => `<td class="${c[0] === "sec" ? "sec" : ""}">${(c[3] || c[2])(r)}</td>`).join("")}</tr>`).join("")}</tbody>
+    <tfoot><tr class="total"><td>Total · ${shown.length} positions</td><td></td><td>${w(r => r.cpn).toFixed(3)}</td><td></td><td>${money(sum(r => r.par))}</td>
+      <td></td><td></td><td>${w(r => r.y * 100).toFixed(2)}%</td><td>${sbp(w(r => r.per.dy))}</td><td>${w(r => r.by).toFixed(2)}%</td><td>${money(mv)}</td>
+      <td class="${cls(sum(r => r.gl))}">${smoney(sum(r => r.gl))}</td><td class="${cls(total ?? 0)}">${totalLabel}</td>
+      <td>${w(r => r.ed).toFixed(2)}</td>${run ? `<td class="${cls(sum(r => r.scen))}">${smoney(sum(r => r.scen))}</td>` : ""}</tr></tfoot>`;
+  $("hold-table").querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k; state.hAsc = state.hSort === k ? !state.hAsc : ["sec", "cls", "mat"].includes(k); state.hSort = k; render();
+  });
+  $("hold-table").querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => { state.hSel = +tr.dataset.si; render(); });
+  cards.holdings.querySelector(".card-sub").textContent =
+    `${P().name} · ${us(state.asOf)} · changes and total return · ${periodName} (current par, start-value weighted${shown.length && total == null ? ", total omitted for mixed start dates" : ""})${shortened ? " · * Shorter histories start at purchase or first quote" : ""}` + (run ? ` · scenario column: ${state.scen}` : "");
+  cards.holdings._spec = { tableOnly: true, firstCol: 2.3, table: {
+    head: ["Security", "Class", "Coupon", "Maturity", "Par", "Price", "Yield", "Chg yield", "Book yield", "Market value", "Unreal. G/L", "Return", "Eff. dur"],
+    rows: shown.map(r => [`${r.issuer.slice(0, 26)} (${r.id})`, r.cls, r.cpn.toFixed(3), us(r.mat), money(r.par), r.px.toFixed(3), (r.y * 100).toFixed(2) + "%",
+                          sbp(r.per.dy), r.by.toFixed(2) + "%", money(r.mv), r.gl == null ? "-" : smoney(r.gl), spct(r.per.ret) + (r.per.partial ? "*" : ""), r.ed.toFixed(2)]),
+    total: [`Total (${shown.length})`, "", w(r => r.cpn).toFixed(3), "", money(sum(r => r.par)), "", w(r => r.y * 100).toFixed(2) + "%", sbp(w(r => r.per.dy)),
+            w(r => r.by).toFixed(2) + "%", money(mv), smoney(sum(r => r.gl)), totalLabel, w(r => r.ed).toFixed(2)] } };
+
+  // Drill-down on the selected holding (default: the largest position)
+  let sel = rows.find(r => r.si === state.hSel);
+  if (!sel) sel = [...rows].sort((a, b) => b.mv - a.mv)[0];
+  const h = history(sel.si), per = sel.per;
+  cards.detail.querySelector("h3").textContent = `${sel.issuer} · ${sel.id}`;
+  cards.detail.querySelector(".card-sub").textContent =
+    `${sel.cls} · ${sel.sector} · ${sel.cpn.toFixed(3)}% due ${us(sel.mat)}${sel.call ? ", callable " + us(sel.call) : ""} · ${sel.rating} · ` +
+    `bought ${sel.bought ? us(sel.bought) : "before the archive"} at ${sel.cost == null ? "—" : sel.cost.toFixed(3)}` +
+    (state.hSel == null ? " · largest position shown; click any holding to switch" : "");
+  const t = [
+    ["Price", sel.px.toFixed(3), `${snum(per.dpx)} · ${detailPeriod(sel)}`],
+    ["Yield to worst", (sel.y * 100).toFixed(2) + "%", `${sbp(per.dy)} · ${detailPeriod(sel)}`],
+    ["Book yield", sel.by.toFixed(2) + "%", `${sbp((sel.y * 100 - sel.by) * 100)} vs. market yield`],
+    ["Total return", spct(per.ret), `Price + coupons + accrued, ${detailPeriod(sel)}`],
+    ["Market value", money(sel.mv), `${(100 * sel.mv / pos.reduce((a, p) => a + p.mv, 0)).toFixed(2)}% of portfolio`],
+    ["Unrealized G/L", sel.gl == null ? "—" : smoney(sel.gl), "Price vs. cost"],
+    ["Effective duration", sel.ed.toFixed(2), `Modified ${sel.md.toFixed(2)}`],
+    run && [state.scen, smoney(sel.scen), `${spct(100 * sel.scen / sel.mv)} of the position`],
+  ];
+  cards.detail.querySelector(".detail-tiles").innerHTML =
+    (run ? t : t.slice(0, -1)).map(([k, v, s]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  const upto = h.filter(r => r[0] <= state.asOf);
+  plot(cards.detail, [
+    { type: "scatter", mode: "lines", name: "Price", x: upto.map(r => r[0]), y: upto.map(r => r[2]), line: { color: "#0B2545", width: 2.2 },
+      hovertemplate: "%{x|%b %d, %Y}: %{y:.3f}<extra>Price</extra>" },
+    { type: "scatter", mode: "lines", name: "Yield to worst (right)", x: upto.map(r => r[0]), y: upto.map(r => r[1]), yaxis: "y2",
+      line: { color: "#C9A227", width: 2 }, hovertemplate: "%{x|%b %d, %Y}: %{y:.3f}%<extra>Yield</extra>" },
+    ...(sel.cost != null ? [{ type: "scatter", mode: "lines", name: "Cost", x: [upto[0][0], upto.at(-1)[0]], y: [sel.cost, sel.cost],
+      line: { color: "#8A96A3", width: 1, dash: "dot" }, hovertemplate: "Cost %{y:.3f}<extra></extra>" }] : []),
+  ], baseLayout({ showlegend: true, hovermode: "x unified", margin: { l: 58, r: 58, t: 10, b: 40 },
+      xaxis: { ...baseLayout().xaxis, type: "date", tickformat: "%b %y" },
+      yaxis: { ...baseLayout().yaxis, tickformat: ".2f", title: { text: "Price", font: { size: 11 } } },
+      yaxis2: { overlaying: "y", side: "right", showgrid: false, ticksuffix: "%", tickformat: ".2f", automargin: true },
+      shapes: [{ type: "rect", xref: "x", yref: "paper", x0: per.start, x1: state.asOf, y0: 0, y1: 1, fillcolor: "rgba(201,162,39,0.08)", line: { width: 0 }, layer: "below" }] }),
+  { table: { head: ["", "Start", "End", "Change"], rows: [
+      ["Date", us(per.start), us(state.asOf), periodName],
+      ["Price", per.px0.toFixed(3), sel.px.toFixed(3), snum(per.dpx)],
+      ["Yield to worst", per.y0.toFixed(3) + "%", (sel.y * 100).toFixed(3) + "%", sbp(per.dy)],
+      ["Total return", "", "", spct(per.ret)]] } });
+}
+
+// ---------- Page ----------
+function render() {
+  const p = P();
+  if (!p.rows[state.asOf]) state.asOf = p.days.filter(d => d <= state.asOf).at(-1) || p.days[0];
+  $("port").value = state.pid;
+  $("asof").innerHTML = p.days.map(d => `<option value="${d}" ${d === state.asOf ? "selected" : ""}>${wk(d)} ${us(d)}</option>`).join("");
+  const i = p.days.indexOf(state.asOf);
+  $("prev").disabled = i <= 0; $("next").disabled = i >= p.days.length - 1; $("latest").disabled = i === p.days.length - 1;
+  const client = el("b");
+  client.textContent = D.client;
+  $("meta").replaceChildren("Prepared for ", client, el("br"), `${p.name} · as of ${nice(state.asOf)}`);
+  const pos = positions();
+  renderSnapshot(pos);
+  if (enabled("scen")) renderScenarios(pos);
+  if (enabled("krd")) renderKrd(pos);
+  if (enabled("hold")) renderHoldings(pos);
+  if (enabled("returns")) renderReturns();
+  if (enabled("perf")) renderPerf();
+}
+
+(function init() {
+  if (PIDS.length < 2) $("port-ctl").style.display = "none";
+  $("port").replaceChildren(...PIDS.map(id => new Option(D.portfolios[id].name, id)));
+  $("port").onchange = e => { state.pid = e.target.value; state.gStart = state.gEnd = null; state.hSel = null; render(); };
+  function setDate(day) {
+    state.asOf = day;
+    state.gStart = state.gEnd = null;
+    render();
+  }
+  $("asof").onchange = e => setDate(e.target.value);
+  const step = k => { const d = P().days, i = d.indexOf(state.asOf) + k; if (i >= 0 && i < d.length) setDate(d[i]); };
+  $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
+  $("latest").onclick = () => setDate(P().days.at(-1));
+  $("reset").onclick = () => { const pid = state.pid; state = DEFAULTS(); state.pid = pid; state.asOf = D.asOf; render(); };
+  $("full-pdf").onclick = async () => {
+    const list = [cards.bars, cards.cls, cards.bucket, cards.shift, cards.krd, cards.returns, cards.growth].filter(c => c && c._spec);
+    if (cards.holdings) list.push(cards.holdings);
+    if (cards.detail && cards.detail._spec) list.push(cards.detail);
+    if (!list.length) return toast("No data to export for this date.");
+    toast("Building the PDF…");
+    await exportPdf(list, `UO Capital. ${P().strategy}. Portfolio Analytics. ${us(state.asOf).replace(/\//g, ".")}`);
+  };
+  document.querySelectorAll("[data-export]").forEach(b => b.onclick = () => exportModal(b.dataset.export));
+  $("m-close").onclick = closeModal;
+  $("modal").onclick = e => { if (e.target.id === "modal") closeModal(); };
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+  $("foot").textContent = `Prepared for ${D.client} by UO Capital (a fictional firm). Holdings, prices and returns are synthetic; ` +
+    (enabled("scen") ? "scenario results are hypothetical, instantaneous and model-based. " : "") +
+    `For illustration only. Built ${us(D.built)}.`;
+  if (!enabled("returns") && !enabled("perf")) $("returns-grid").previousElementSibling.remove();
+  if (!enabled("returns")) $("returns-grid").remove();
+  if (!enabled("perf")) $("perf-grid").remove();
+  for (const key of ["scen", "krd", "hold"]) {
+    if (enabled(key)) continue;
+    const grid = $(key + "-grid");
+    if (key === "scen") grid.previousElementSibling.remove();
+    grid.previousElementSibling.remove();
+    grid.remove();
+  }
+  if (enabled("scen")) {
+    buildScenarioControls();
+    $("assumptions").ontoggle = () => {
+      if (!$("assumptions").open || !cards.shift?._spec) return;
+      const { traces, layout } = cards.shift._spec;
+      Plotly.react(cards.shift.querySelector(".chart"), traces, layout, CONFIG);
+    };
+  }
+  if (!D.sections.length) $("full-pdf").remove();
+  document.querySelectorAll(".method [data-section]").forEach(item => {
+    if (!enabled(item.dataset.section)) item.remove();
+  });
+  state.asOf = D.asOf;
+  render();
+})();
+</script>
+</body>
+</html>
