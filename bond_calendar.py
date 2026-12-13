@@ -15,8 +15,13 @@ import pandas as pd
 try:
     import pandas_market_calendars as mcal
     _CAL = mcal.get_calendar("SIFMAUS")
-except Exception:  # library not installed: fall back to plain weekdays
+except ImportError:  # library not installed: fall back to plain weekdays, loudly
     _CAL = None
+    import warnings
+    warnings.warn("pandas_market_calendars is not installed, so plain weekdays are used and SIFMA bond "
+                  "holidays are NOT excluded. Fix: pip install pandas_market_calendars", stacklevel=2)
+
+CALENDAR_OK = _CAL is not None
 
 _START = "1999-01-01"
 _END = (date.today() + timedelta(days=3 * 365)).isoformat()

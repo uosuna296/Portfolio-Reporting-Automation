@@ -1,0 +1,5 @@
+trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
+2026-01-02,2026-01-05,MED_DUR,Sell,MD006,Treasury,US Treasury Note,3.625,2030-02-15,AA+,1500000,99.938,3.641,1499070.0,20686.14,1519756.14,99.131,12105.0
+2026-01-02,2026-01-05,MED_DUR,Sell,MD043,Corporate,Westvale Financial Group,4.5,2034-09-15,AA-,250000,99.473,4.573,248682.5,3387.43,252069.93,97.949,3810.0
+2026-01-02,2026-01-05,MED_DUR,Buy,MD046,Treasury,US Treasury Note,3.625,2030-07-15,AA+,1500000,99.807,3.671,1497105.0,25266.64,-1522371.64,99.807,
+2026-01-02,2026-01-05,MED_DUR,Buy,MD047,Corporate,Fairmont Health Systems,5.25,2037-12-15,BBB-,750000,99.906,5.26,749295.0,1947.12,-751242.12,99.906,

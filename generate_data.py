@@ -1,6 +1,7 @@
 """Generate the mock holdings history and performance for the UO Capital demo.
 
-    python generate_data.py
+    python generate_data.py              # first time
+    python generate_data.py --overwrite  # regenerate (replaces only the files this script made)
 
 Simulates each strategy day by day over SIFMA US bond market business days:
 the Treasury curve, credit spreads and muni ratios move every day, every
@@ -242,7 +243,7 @@ def new_security(rng, asset_class, years_range, namer, day, mkt, seasoned):
 
 # ---------- Simulation ----------
 def simulate(pid, cfg, days, path, rng, namer):
-    counter = [0]
+    counter, daily_duration = [0], []
 
     txns = {}                                                   # day -> list of trades
 
@@ -310,22 +311,25 @@ def simulate(pid, cfg, days, path, rng, namer):
                 "rating", "call_date", "par", "purchase_date", "cost_price", "book_yield")},
                 "cost_basis": cost, "unrealized_gain_loss": round(a["market_value"] - cost, 2), **a})
         out = pd.DataFrame(rows)[COLUMNS]
+        daily_duration.append((out.effective_duration * out.market_value).sum() / out.market_value.sum())
         out.to_csv(dated_folder(folder_root, day) / f"Holdings. {cfg['name']}. {day:%m.%d.%y}.csv", index=False)
         if day in txns:
             pd.DataFrame(txns[day])[TXN_COLUMNS].to_csv(
                 dated_folder(TRANSACTIONS / cfg["name"], day) / f"Transactions. {cfg['name']}. {day:%m.%d.%y}.csv",
                 index=False)
-    return len(book), sum(len(v) for v in txns.values())
+    return len(book), sum(len(v) for v in txns.values()), float(np.mean(daily_duration))
 
 
 # ---------- Long performance record (monthly) ----------
-def build_performance(nprng):
+def build_performance(nprng, durations):
+    """Hypothetical monthly returns. Simulated separately from the holdings, but driven by each
+    strategy's actual average effective duration so returns and portfolio risk line up."""
     months = pd.date_range("2012-06-30", pd.Timestamp(END), freq="ME")
     dy = np.array([YEAR_CHANGE.get(m.year, 0.0) / 12 for m in months]) + nprng.normal(0, 0.06, len(months))
     level = np.array([YEAR_LEVEL.get(m.year, 3.8) for m in months])
     rows = []
     for pid, cfg in PORTFOLIOS.items():
-        d = cfg["duration"]
+        d = durations.get(pid, cfg["duration"])
         carry = (level + 0.05 * d) / 1200
         bench_noise = nprng.normal(0, 0.0004 + 0.0001 * d, len(months))
         bench = carry - d * dy / 100 + bench_noise
@@ -339,19 +343,37 @@ def build_performance(nprng):
     return pd.DataFrame(rows)
 
 
+def clear_generated(overwrite):
+    """Never delete silently: refuse to touch existing data unless --overwrite is given, and even
+    then remove only files this script generates (Holdings./Transactions. CSVs and the performance file)."""
+    existing = [f for root, pattern in ((HOLDINGS, "Holdings. *.csv"), (TRANSACTIONS, "Transactions. *.csv"))
+                for f in root.rglob(pattern)]
+    if not existing:
+        return
+    if not overwrite:
+        raise SystemExit(f"data/ already holds {len(existing)} holdings/transaction files. Nothing was changed.\n"
+                         "To regenerate the sample data, run:  python generate_data.py --overwrite\n"
+                         "(only the generated 'Holdings.' and 'Transactions.' files are replaced).")
+    for f in existing:
+        f.unlink()
+    print(f"Removed {len(existing)} previously generated files.")
+
+
 def main():
-    import shutil
-    for folder in (HOLDINGS, TRANSACTIONS):
-        shutil.rmtree(folder, ignore_errors=True)
+    import sys
+    clear_generated("--overwrite" in sys.argv)
     days = [d.date() for d in business_days(START, END)]
     rng, nprng = random.Random(SEED), np.random.default_rng(SEED)
     path = market_path(days, nprng)
     namer = Namer(rng)
+    durations = {}
     print(f"Simulating {len(days)} SIFMA business days, {days[0]:%m/%d/%y} to {days[-1]:%m/%d/%y}...")
     for pid, cfg in PORTFOLIOS.items():
-        n, t = simulate(pid, cfg, days, path, rng, namer)
-        print(f"  {cfg['name']:<22} {len(days)} daily holdings files, {t} transactions, {n} positions at the end")
-    perf = build_performance(nprng)
+        n, t, dur = simulate(pid, cfg, days, path, rng, namer)
+        durations[pid] = dur
+        print(f"  {cfg['name']:<22} {len(days)} daily holdings files, {t} transactions, {n} positions at the end, "
+              f"avg effective duration {dur:.2f}")
+    perf = build_performance(nprng, durations)
     perf.to_csv(DATA / "Performance History.csv", index=False)
     print(f"Saved data/holdings/<strategy>/YYYY/MM/Holdings. <strategy>. MM.DD.YY.csv")
     print(f"Saved data/transactions/<strategy>/YYYY/MM/Transactions. <strategy>. MM.DD.YY.csv")

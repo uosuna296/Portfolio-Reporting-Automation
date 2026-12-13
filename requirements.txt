@@ -1,9 +1,7 @@
-pandas
-numpy
-matplotlib
-python-pptx
-python-dateutil
-questionary
-pandas_market_calendars
-fredapi
-python-dotenv
+pandas>=2.2,<3
+numpy>=1.26,<3
+matplotlib>=3.8,<4
+python-pptx>=1.0,<2
+python-dateutil>=2.8,<3
+questionary>=2.0,<3
+pandas_market_calendars>=4.4,<5   # 5.x needs Python 3.10+

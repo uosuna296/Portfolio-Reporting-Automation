@@ -1,2 +1,2 @@
 trade_date,settle_date,portfolio_id,type,security_id,asset_class,issuer,coupon,maturity,rating,par,price,yield,principal,accrued,net_amount,cost_price,realized_gain_loss
-2026-07-15,2026-07-15,SHORT_DUR,Maturity,SD041,Muni,Willowbrook Water Authority,5.0,2026-07-15,AA+,250000,100.0,,250000.0,0.0,250000.0,101.192,-2980.0
+2026-07-15,2026-07-15,SHORT_DUR,Maturity,SD041,Muni,Willowbrook Water Authority,5.0,2026-07-15,AA+,250000,100.0,,250000.0,0.0,250000.0,101.18,-2950.0

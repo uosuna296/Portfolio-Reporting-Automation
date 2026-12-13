@@ -21,7 +21,7 @@ import textwrap
 from datetime import date, datetime
 from pathlib import Path
 
-from bond_calendar import closed_reason, dated_folder, is_business_day, previous_business_day
+from bond_calendar import business_days, closed_reason, dated_folder, is_business_day, previous_business_day
 
 import matplotlib
 matplotlib.use("Agg")
@@ -67,7 +67,7 @@ STRATEGY_FOLDERS = {  # reports are filed as output/<strategy>/<YYYY>/<MM>/
 }
 
 RATING_SCALE = ["AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-"]
-RATING_ORDER = ["AAA", "AA", "A", "BBB"]
+RATING_ORDER = ["AAA", "AA", "A", "BBB", "NR"]   # NR = not rated or unrecognized
 MAT_BINS = [0, 1, 3, 5, 7, 10, 20, 100]
 MAT_LABELS = ["<1y", "1-3y", "3-5y", "5-7y", "7-10y", "10-20y", "20y+"]
 PERIODS = ["MTD", "QTD", "YTD", "1 Yr", "3 Yr", "5 Yr", "10 Yr", "Since Incep."]
@@ -204,16 +204,65 @@ def holdings_index():
     return index
 
 
+MAX_HOLDINGS_AGE = 5   # business days: older holdings are never presented as current
+
+
 def load_holdings(index, pid, as_of):
-    """Holdings for as_of, or the latest file before it (with a note) if that day's file is missing."""
+    """(holdings, valuation date) for as_of. Falls back to the latest earlier file only if it is at
+    most MAX_HOLDINGS_AGE business days old; the report then shows that valuation date."""
     files = index.get(pid, {})
     dates = [d for d in files if d <= as_of]
     if not dates:
-        return None
+        return None, None
     d = max(dates)
     if d != as_of:
-        print(f"   ! No {STRATEGY_FOLDERS[pid]} holdings for {as_of:%m/%d/%y}; using {d:%m/%d/%y}.")
-    return pd.read_csv(files[d], parse_dates=["maturity", "call_date"])
+        age = len(business_days(d, as_of)) - 1
+        if age > MAX_HOLDINGS_AGE:
+            print(f"   ! Latest {STRATEGY_FOLDERS[pid]} holdings are from {d:%m/%d/%y}, {age} business days "
+                  f"before {as_of:%m/%d/%y}; skipped rather than shown as current.")
+            return None, None
+        print(f"   ! No {STRATEGY_FOLDERS[pid]} holdings for {as_of:%m/%d/%y}; using {d:%m/%d/%y} "
+              "(the report shows this valuation date).")
+    return pd.read_csv(files[d], parse_dates=["maturity", "call_date"]), d
+
+
+REQUIRED_COLUMNS = ["portfolio_id", "security_id", "asset_class", "issuer", "sector", "coupon", "maturity",
+                    "rating", "par", "book_yield", "market_yield", "dollar_price", "market_value",
+                    "modified_duration", "effective_duration"]
+
+
+def validate_holdings(h, as_of):
+    """Checks a holdings file before it reaches a client report. Returns (errors, warnings):
+    errors stop that portfolio's report; warnings are printed and the report continues."""
+    errors, warnings = [], []
+    missing = [c for c in REQUIRED_COLUMNS if c not in h.columns]
+    if missing:
+        return [f"missing columns: {', '.join(missing)}"], warnings
+    if h.empty:
+        return ["no positions"], warnings
+    dupes = h.security_id[h.security_id.duplicated()].unique()
+    if len(dupes):
+        errors.append(f"duplicate security IDs: {', '.join(map(str, dupes[:5]))}")
+    if h.market_value.sum() <= 0:
+        errors.append("total market value is zero or negative")
+    for col in ("market_yield", "effective_duration", "dollar_price", "market_value"):
+        n = int(h[col].isna().sum())
+        if n:
+            errors.append(f"{n} position(s) missing {col}")
+    if (h.par <= 0).any():
+        errors.append("non-positive par amounts")
+    if (h.maturity <= pd.Timestamp(as_of)).any():
+        warnings.append(f"{int((h.maturity <= pd.Timestamp(as_of)).sum())} matured position(s) excluded")
+    if "call_date" in h and (h.call_date.notna() & (h.call_date >= h.maturity)).any():
+        errors.append("call date on or after maturity")
+    implied = h.par * h.dollar_price / 100
+    off = (implied - h.market_value).abs() > (0.01 * h.market_value.abs() + 1)
+    if off.any():
+        errors.append(f"{int(off.sum())} position(s) where market value doesn't match par × price")
+    unknown = sorted(set(h.rating.dropna()) - set(RATING_SCALE))
+    if unknown or h.rating.isna().any():
+        warnings.append(f"unrated/unknown ratings shown as NR: {', '.join(unknown) or 'blank'}")
+    return errors, warnings
 
 
 TRANSACTIONS = BASE / "data" / "transactions"
@@ -301,7 +350,7 @@ def get_settings(ports):
         print(f"     Portfolios:  {', '.join(PORTFOLIO_NAMES.get(p, p) for p in chosen)}")
         print(f"     Format:      {dict((v, k) for k, v in FORMATS)[a['format']]}")
         print(f"     Client:      {a['client']}")
-        print(f"     Saved to:    {a['out_dir']}/<strategy>/{parse_date(a['as_of']):%Y/%m}/\n")
+        print(f"     Saved to:    {a['out_dir']}/{client_folder(a['client'])}/<strategy>/{parse_date(a['as_of']):%Y/%m}/\n")
         choice = menu("Build these reports now?",
                       [("Yes, build them", "build"), ("Cancel and quit", "quit")], back=True)
         if choice == "quit":
@@ -338,7 +387,8 @@ def summary_metrics(h, as_of, gl=None):
 
     years = (h.maturity - as_of).dt.days / 365.25
     score = h.rating.map({r: i for i, r in enumerate(RATING_SCALE)})
-    avg_quality = RATING_SCALE[int(round((score * w).sum() / w[score.notna()].sum()))]
+    rated = w[score.notna()].sum()          # average quality uses rated holdings only (NR excluded)
+    avg_quality = RATING_SCALE[int(round((score * w).sum() / rated))] if rated > 0 else "NR"
     return [
         ("Market Value", f"${mv:,.0f}"),
         ("Par Value", f"${h.par.sum():,.0f}"),
@@ -414,6 +464,7 @@ def style_axes(ax, title):
 def donut(weights, center_label):
     colors = [PALETTE[i % len(PALETTE)] for i, v in enumerate(weights) if v > 0]  # fixed per category
     weights = weights[weights > 0]
+    colors = ["#B8C2CC" if k == "NR" else c for k, c in zip(weights.index, colors)]   # unrated in grey
     fig, ax = plt.subplots(figsize=(4.6, 6.0), dpi=200)
     wedges, _ = ax.pie(weights.values, colors=colors, startangle=90,
                        counterclock=False,
@@ -477,7 +528,7 @@ def calendar_chart(p, bench_name):
 
 
 # ---------- Shared report content ----------
-PERF_NOTE = ("Hypothetical performance shown gross of fees for illustration only. "
+PERF_NOTE = ("Hypothetical performance, simulated separately from the holdings, shown gross of fees. "
              "Periods longer than one year are annualized. — indicates the portfolio "
              "has not existed for the full period.")
 
@@ -560,9 +611,15 @@ def transaction_pages(gl, as_of):
 DISCLOSURE = (
     f"{FIRM} is a fictional firm created for a demonstration project. All issuers, "
     "holdings, benchmarks and figures in this report are illustrative and do not represent "
-    "any real portfolio, client, index or security. Performance is hypothetical and shown "
-    "gross of fees. Market values reflect clean prices and exclude accrued interest. Yields "
-    "and durations are market-value weighted. Income figures are annualized estimates. "
+    "any real portfolio, client, index or security. Performance is hypothetical, simulated "
+    "separately from the holdings using each strategy's average effective duration, and shown "
+    "gross of fees; it is measured through the last month-end before the report date. Holdings are "
+    "valued on the report date unless the footer shows a different valuation date. Market values "
+    "reflect clean prices and exclude accrued interest. Yields are modeled market yields to worst; "
+    "effective duration reflects a single modeled call date. Yields and durations are market-value "
+    "weighted. Average credit quality maps ratings to a numeric scale, averages rated holdings by "
+    "market value and rounds to the nearest rating; unrated holdings appear as NR. Annual coupon "
+    "income is par × coupon; estimated yield income is market value × yield. "
     "Cost basis is the clean purchase price, not adjusted for premium or discount amortization. "
     "Realized gains and losses are shown for the current tax year (calendar year to date) and the "
     "last 3 months; gain and loss figures are estimates and not tax advice. "
@@ -616,7 +673,7 @@ def pdf_frame(pdf, title, ctx):
     pg.rect(0, 0.95, PAGE_W, 0.05, GOLD)
     pg.text(title, 0.6, 0.475, 24, "#FFFFFF", True, va="center")
     pg.text(FIRM.upper(), 12.7, 0.475, 14, GOLD, True, ha="right", va="center")
-    pg.text(f"{ctx['name']}  |  As of {ctx['as_of_label']}", 0.6, 7.15, 9, GREY, va="center")
+    pg.text(f"{ctx['name']}  |  As of {ctx['as_of_label']}{ctx.get('holdings_note', '')}", 0.6, 7.15, 9, GREY, va="center")
     pg.text(f"Fictional data for illustration only  |  {ctx['page']}",
             12.7, 7.15, 9, GREY, ha="right", va="center")
     return pg
@@ -761,7 +818,7 @@ def new_slide(prs, layout, title, ctx):
         s.shapes.title.text = title
     for ph in s.placeholders:
         if ph.placeholder_format.idx == 20:
-            ph.text = f"{ctx['name']}  |  As of {ctx['as_of_label']}"
+            ph.text = f"{ctx['name']}  |  As of {ctx['as_of_label']}{ctx.get('holdings_note', '')}"
     return s
 
 
@@ -856,6 +913,7 @@ def fix_layout(element, x, y, w, h, inner=False):
 def native_donut(placeholder, weights, title, legend_right=True):
     colors = [PALETTE[i % len(PALETTE)] for i, v in enumerate(weights) if v > 0]  # fixed per category
     weights = weights[weights > 0]
+    colors = ["#B8C2CC" if k == "NR" else c for k, c in zip(weights.index, colors)]   # unrated in grey
     data = CategoryChartData(number_format="0.0%")
     labels = [f"{k}   {v:.1%}" for k, v in weights.items()]
     data.categories = labels
@@ -1060,13 +1118,21 @@ def build_pptx(path, h, pv, views, ctx):
 
 
 # ---------- Build ----------
-def build_portfolio(df, perf, pid, cfg):
+def client_folder(name):
+    """Folder-safe client name (letters, digits, spaces, . _ -)."""
+    return re.sub(r"[^\w .-]", "", name).strip(" .") or "Client"
+
+
+def build_portfolio(df, perf, pid, cfg, holdings_date=None):
     as_of = pd.Timestamp(cfg["as_of"])
     h = df[(df.portfolio_id == pid) & (df.maturity > as_of)].copy()
+    hd = pd.Timestamp(holdings_date or as_of)
     ctx = {"name": PORTFOLIO_NAMES.get(pid, pid), "client": cfg["client"],
-           "as_of": as_of, "as_of_label": nice_date(as_of), "page": 0}
+           "as_of": as_of, "as_of_label": nice_date(as_of), "page": 0,
+           "holdings_note": "" if hd == as_of else f"  |  Holdings valued {hd:%m/%d/%y}"}
 
-    h["rating_group"] = h.rating.str.rstrip("+-")
+    grp = h.rating.fillna("").str.rstrip("+-")
+    h["rating_group"] = grp.where(grp.isin(RATING_ORDER[:-1]), "NR")
     h["sector_group"] = np.where(
         h.asset_class == "Muni",
         np.where(h.sector.str.startswith("Revenue"), "Muni Revenue", "Muni GO"),
@@ -1086,7 +1152,7 @@ def build_portfolio(df, perf, pid, cfg):
     pv = perf_view(perf, pid, as_of)
     ctx["gl"] = gains_and_trades(pid, as_of, h)
 
-    folder = dated_folder(cfg["out_dir"] / STRATEGY_FOLDERS.get(pid, pid), as_of)
+    folder = dated_folder(cfg["out_dir"] / client_folder(cfg["client"]) / STRATEGY_FOLDERS.get(pid, pid), as_of)
     stem = folder / f"UO Capital. {STRATEGY_FOLDERS.get(pid, pid)}. {as_of:%m.%d.%y}"
     if cfg["format"] in ("pptx", "both"):
         build_pptx(stem.parent / (stem.name + ".pptx"), h, pv, views, ctx)
@@ -1111,19 +1177,34 @@ def main():
     cfg["out_dir"].mkdir(parents=True, exist_ok=True)
 
     print()
+    built, failed = 0, []
     for pid in cfg["portfolios"]:
         print(f"Building {PORTFOLIO_NAMES.get(pid, pid)}...")
-        df = load_holdings(index, pid, cfg["as_of"])
+        df, hdate = load_holdings(index, pid, cfg["as_of"])
         if df is None:
-            print(f"   ! No holdings on or before {cfg['as_of']:%m/%d/%y}; skipped.")
+            failed.append(pid)
             continue
-        build_portfolio(df, perf, pid, cfg)
+        errors, warnings = validate_holdings(df, cfg["as_of"])
+        for w in warnings:
+            print(f"   ! {w}")
+        if errors:
+            print("   ✗ Holdings failed validation, report not built: " + "; ".join(errors))
+            failed.append(pid)
+            continue
+        try:                                     # one bad portfolio never stops the others
+            build_portfolio(df, perf, pid, cfg, hdate)
+            built += 1
+        except Exception as e:
+            print(f"   ✗ Could not build this report: {type(e).__name__}: {e}")
+            failed.append(pid)
 
-    print(f"\nDone. {len(cfg['portfolios'])} report(s) filed by strategy under "
-          f"{cfg['out_dir'].relative_to(BASE)}/<strategy>/{cfg['as_of']:%Y/%m}/")
+    where = cfg["out_dir"] / client_folder(cfg["client"])
+    shown = where.relative_to(BASE) if where.is_relative_to(BASE) else where
+    print(f"\nDone. {built} report(s) filed under {shown}/<strategy>/{cfg['as_of']:%Y/%m}/"
+          + (f"  ({len(failed)} skipped: {', '.join(STRATEGY_FOLDERS.get(p, p) for p in failed)})" if failed else ""))
     if sys.platform == "darwin" and menu(
             "Open the folder now?", [("Yes, open it", True), ("No, I'm done", False)], back=False):
-        target = cfg["out_dir"]
+        target = where
         if len(cfg["portfolios"]) == 1:
             pid = cfg["portfolios"][0]
             target = target / STRATEGY_FOLDERS.get(pid, pid) / f"{cfg['as_of']:%Y}" / f"{cfg['as_of']:%m}"
