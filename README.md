@@ -12,7 +12,11 @@ Generate fixed income reports from one holdings archive. Choose a date, one stra
 
 [Quick start](#quick-start) · [Export menu](#unified-export-menu) · [HTML guide](#interactive-html-analytics) · [Sample reports](#report-pages) · [Tests](#tests)
 
-This is a from-scratch rebuild of a reporting tool I built and use in production on a fixed income investment team. The firm (**UO Capital**), issuers, holdings and returns here are all fictional; the workflow and analytics mirror the real thing.
+I developed this project independently, drawing on my experience building and using a fixed income client reporting tool at work.
+
+The public project goes beyond the workflow I implemented at work. It explores how a detailed history of holdings and transactions can support interactive portfolio analysis, interest rate scenario modeling and reporting across multiple formats.
+
+**UO Capital** is a fictional firm. All holdings, transactions, issuers, prices, returns and client details in this project are synthetic. This project is not affiliated with or endorsed by my employer.
 
 ![Portfolio summary with unrealized and realized gains/losses](docs/screenshots/summary.png)
 
