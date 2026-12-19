@@ -1,7 +1,7 @@
 """Generate the mock holdings history and performance for the UO Capital demo.
 
-    python generate_data.py              # first time
-    python generate_data.py --overwrite  # regenerate (replaces only the files this script made)
+    python app/generate_data.py              # first time
+    python app/generate_data.py --overwrite  # regenerate (replaces only the files this script made)
 
 Simulates each strategy day by day over SIFMA US bond market business days:
 the Treasury curve, credit spreads and muni ratios move every day, every
@@ -36,7 +36,7 @@ from bond_calendar import business_days, dated_folder, previous_business_day
 SEED = 7
 START = date(2025, 12, 31)                       # first holdings date (prior year-end)
 END = previous_business_day()                    # latest SIFMA business day
-DATA = Path(__file__).resolve().parent / "data"
+DATA = Path(__file__).resolve().parent.parent / "data"   # the project folder's data/ (code is in app/)
 HOLDINGS = DATA / "holdings"
 TRANSACTIONS = DATA / "transactions"
 
@@ -352,7 +352,7 @@ def clear_generated(overwrite):
         return
     if not overwrite:
         raise SystemExit(f"data/ already holds {len(existing)} holdings/transaction files. Nothing was changed.\n"
-                         "To regenerate the sample data, run:  python generate_data.py --overwrite\n"
+                         "To regenerate the sample data, run:  python app/generate_data.py --overwrite\n"
                          "(only the generated 'Holdings.' and 'Transactions.' files are replaced).")
     for f in existing:
         f.unlink()

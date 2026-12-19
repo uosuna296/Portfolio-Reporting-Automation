@@ -18,15 +18,15 @@ The public project goes beyond the workflow I implemented at work. It explores h
 
 **UO Capital** is a fictional firm. All holdings, transactions, issuers, prices, returns and client details in this project are synthetic. This project is not affiliated with or endorsed by my employer.
 
-![Portfolio summary with unrealized and realized gains/losses](docs/screenshots/summary.png)
+![Portfolio summary with unrealized and realized gains/losses](app/docs/screenshots/summary.png)
 
 ## Unified export menu
 
-Run `python build_reports.py` for the full menu. Choose the date and portfolio, then PowerPoint, PDF, both, interactive HTML, or all three formats. HTML exports include a snapshot. Press Space to toggle rate scenarios, key-rate durations, holdings, the performance table and the growth chart, then Enter to continue. All sections start selected.
+Double-click **Build Reports.command** (or run `python app/build_reports.py`) for the full menu. Choose the date and portfolio, then PowerPoint, PDF, both, interactive HTML, or all three formats. HTML exports include a snapshot. Press Space to toggle rate scenarios, key-rate durations, holdings, the performance table and the growth chart, then Enter to continue. All sections start selected.
 
 The HTML opens on the selected holdings date or the most recent prior date. **By default the file includes later records in the archive.** Latest jumps to the final available holdings date and Reset all returns to the opening date. Monthly performance runs through the last available month-end on or before the displayed date. Regenerate to include new data.
 
-To exclude later holdings and performance, check **Restrict data to the selected date** in the HTML options or run `python build_portal.py --as-of 09/30/26 --restrict`. Restricted files have a separate filename. PDF and PowerPoint reports continue to use the requested date.
+To exclude later holdings and performance, check **Restrict data to the selected date** in the HTML options or run `python app/build_portal.py --as-of 09/30/26 --restrict`. Restricted files have a separate filename. PDF and PowerPoint reports continue to use the requested date.
 
 Section choices control presentation. The HTML contains underlying position data for interactive calculations even when the holdings table is off. Rebuilding the same portfolio selection for the same client and date replaces its HTML file.
 
@@ -40,15 +40,15 @@ The dashboard opens in a browser without a Python server. It embeds the selected
 - Compare portfolio, benchmark and excess returns from month-to-date through inception. Adjust the growth chart dates independently.
 - Expand charts to export PNG images or PDF pages.
 
-Run `python build_portal.py` in the project terminal. Use the arrow keys to select one portfolio or **All portfolios**, then press Enter. The page opens in your browser. Subset filenames include the strategies so the combined page stays intact.
+Double-click **Build HTML Portal.command** (or run `python app/build_portal.py` in the project terminal). Use the arrow keys to select one portfolio or **All portfolios**, then press Enter. The page opens in your browser. Subset filenames include the strategies so the combined page stays intact.
 
-Both builders use the same holdings archive, portfolio menu, calendar and virtual environment. Run `python build_reports.py` for PowerPoint and PDF.
+Both builders use the same holdings archive, portfolio menu, calendar and virtual environment. Run `python app/build_reports.py` for PowerPoint and PDF.
 
 For automation, passing options or running without a terminal skips the menu. All portfolios are included unless you specify IDs.
 
 ```sh
-python build_portal.py --portfolios SHORT_DUR --no-open
-python build_portal.py --client "Sample Client" --as-of 11/30/26
+python app/build_portal.py --portfolios SHORT_DUR --no-open
+python app/build_portal.py --client "Sample Client" --as-of 11/30/26
 ```
 
 ## What it does
@@ -74,11 +74,11 @@ PowerPoint and PDF exports produce one report per strategy. These examples show 
 
 | Cover | Performance vs. benchmark |
 |---|---|
-| ![Cover](docs/screenshots/cover.png) | ![Performance](docs/screenshots/performance.png) |
+| ![Cover](app/docs/screenshots/cover.png) | ![Performance](app/docs/screenshots/performance.png) |
 | **Composition: sector and credit quality** | **Maturity and duration profile** |
-| ![Composition](docs/screenshots/composition.png) | ![Maturity](docs/screenshots/maturity.png) |
+| ![Composition](app/docs/screenshots/composition.png) | ![Maturity](app/docs/screenshots/maturity.png) |
 | **Holdings detail** | **Transactions with realized gain/loss (last 3 months)** |
-| ![Holdings](docs/screenshots/holdings.png) | ![Transactions](docs/screenshots/transactions.png) |
+| ![Holdings](app/docs/screenshots/holdings.png) | ![Transactions](app/docs/screenshots/transactions.png) |
 
 ## Quick start
 
@@ -88,9 +88,9 @@ The repository includes synthetic data. These commands use Python 3.11 on macOS 
 git clone https://github.com/uosuna296/Portfolio-Reporting-Automation.git
 cd Portfolio-Reporting-Automation
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r app/requirements.txt
 
-python build_reports.py
+python app/build_reports.py
 ```
 
 ```
@@ -124,6 +124,7 @@ The full disclosures are on the last page of every report.
 Use the project virtual environment and Node.js 22. GitHub Actions runs these checks on pushes and pull requests.
 
 ```bash
+cd app
 python -m pip install pytest
 npm ci
 python -m pytest -q
@@ -135,17 +136,19 @@ The suite checks bond pricing, duration, returns, validation and calendar rules.
 
 The menu passes a common date, portfolio selection, client name and destination to each builder. The static reports use holdings for the valuation date. HTML packages daily positions and monthly returns for browser-side exploration.
 
+The project folder holds only what you use: the `.command` launchers, `data/` and `output/`. All the code is in `app/`:
+
 | File | Purpose |
 |---|---|
-| `build_reports.py` | Shared export menu, analytics, PowerPoint and PDF builders |
-| `build_portal.py` | Packages holdings and performance into the selected HTML views |
-| `portal_template.html` | Browser controls, charts, tables and export actions |
-| `scenarios.py` | Reference calculations for rate shocks and key-rate durations |
-| `generate_data.py` | Simulates each strategy day by day over SIFMA business days (rates and spreads move, bonds are repriced, mature and are traded monthly) and writes the daily holdings and transactions archive (with cost basis and realized/unrealized G/L) plus the monthly performance history |
-| `bond_calendar.py` | SIFMA business-day calendar (pandas_market_calendars) and dated folders |
-| `make_template.py` | Builds the branded PowerPoint template: theme colors, slide master, and named layouts |
-| `templates/` | The template the decks are built on — restyle it in PowerPoint (View → Slide Master) and every report follows |
-| `tests/` | pytest suite (runs in GitHub Actions) |
+| `app/build_reports.py` | Shared export menu, analytics, PowerPoint and PDF builders |
+| `app/build_portal.py` | Packages holdings and performance into the selected HTML views |
+| `app/portal_template.html` | Browser controls, charts, tables and export actions |
+| `app/scenarios.py` | Reference calculations for rate shocks and key-rate durations |
+| `app/generate_data.py` | Simulates each strategy day by day over SIFMA business days (rates and spreads move, bonds are repriced, mature and are traded monthly) and writes the daily holdings and transactions archive (with cost basis and realized/unrealized G/L) plus the monthly performance history |
+| `app/bond_calendar.py` | SIFMA business-day calendar (pandas_market_calendars) and dated folders |
+| `app/make_template.py` | Builds the branded PowerPoint template: theme colors, slide master, and named layouts |
+| `app/templates/` | The template the decks are built on — restyle it in PowerPoint (View → Slide Master) and every report follows |
+| `app/tests/` | pytest suite (runs in GitHub Actions) |
 | `data/` | `holdings/` and `transactions/` by strategy, year and month, plus `Performance History.csv` |
 
 ## Built with

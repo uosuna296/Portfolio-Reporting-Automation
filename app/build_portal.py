@@ -3,10 +3,10 @@
 Builds one HTML page with embedded portfolio data per client from the daily holdings archive and the
 performance history (the same data the PDF and PowerPoint reports use):
 
-    python build_portal.py                                 # choose one portfolio or all
-    python build_portal.py --client "Fastrack Wealth Partners" --portfolios LONG_DUR MED_DUR
-    python build_portal.py --as-of 11/30/26 --no-open
-    python build_portal.py --portfolios SHORT_DUR
+    python app/build_portal.py                                 # choose one portfolio or all
+    python app/build_portal.py --client "Fastrack Wealth Partners" --portfolios LONG_DUR MED_DUR
+    python app/build_portal.py --as-of 11/30/26 --no-open
+    python app/build_portal.py --portfolios SHORT_DUR
 
 The page has an as-of picker covering every business day in the archive, a portfolio switcher,
 preset and custom rate shocks, key-rate durations and a growth chart with adjustable dates.
@@ -30,8 +30,9 @@ import scenarios as sc
 from bond_calendar import dated_folder, previous_business_day
 from build_reports import HTML_SECTIONS, PORTFOLIO_NAMES, STRATEGY_FOLDERS, choose_portfolio, client_folder
 
-BASE = Path(__file__).resolve().parent
-TEMPLATE = BASE / "portal_template.html"
+APP = Path(__file__).resolve().parent           # the code lives in app/
+BASE = APP.parent                                # the project folder: data/ and output/ sit here
+TEMPLATE = APP / "portal_template.html"
 OUTPUT = BASE / "output"
 
 

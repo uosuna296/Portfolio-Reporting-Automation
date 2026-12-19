@@ -1,6 +1,6 @@
 """Build the UO Capital PowerPoint template (templates/UO_Capital_Template.pptx).
 
-    python make_template.py
+    python app/make_template.py
 
 The template carries the brand: theme colours and fonts, a slide master with the
 header band, logo text and page numbers, and named layouts whose placeholders
@@ -19,7 +19,7 @@ from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 from pptx.util import Inches
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent           # app/ (the template is code, kept with it)
 TEMPLATE = BASE / "templates" / "UO_Capital_Template.pptx"
 
 FIRM = "UO CAPITAL"

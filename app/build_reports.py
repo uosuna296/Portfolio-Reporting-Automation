@@ -3,13 +3,13 @@
 Reads holdings (and, if present, performance history) and builds a branded
 portfolio review for each selected portfolio, as PowerPoint, PDF or interactive HTML.
 
-The PowerPoint is built on templates/UO_Capital_Template.pptx (see make_template.py):
+The PowerPoint is built on app/templates/UO_Capital_Template.pptx (see app/make_template.py):
 titles, tables and native charts go into the template's placeholders, so the deck
 stays editable and new slides can use the same layouts.
 
-    pip install -r requirements.txt
-    python generate_data.py      # creates the sample data (first time only)
-    python build_reports.py
+    pip install -r app/requirements.txt
+    python app/generate_data.py      # creates the sample data (first time only)
+    python app/build_reports.py
 
 The PDF is drawn directly with matplotlib, so no other software is needed.
 """
@@ -47,7 +47,8 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
-BASE = Path(__file__).resolve().parent
+APP = Path(__file__).resolve().parent           # the code lives in app/
+BASE = APP.parent                                # the project folder: data/ and output/ sit here
 
 # ---------- Branding ----------
 FIRM = "UO Capital"
@@ -200,7 +201,7 @@ def holdings_index():
         if files:
             index[pid] = files
     if not index:
-        raise SystemExit("No holdings files found. Run `python generate_data.py` first.")
+        raise SystemExit("No holdings files found. Run `python app/generate_data.py` first.")
     return index
 
 
@@ -819,7 +820,7 @@ def build_pdf(path, h, pv, views, ctx):
 
 
 # ---------- PowerPoint (fills the template's placeholders with native, editable content) ----------
-TEMPLATE = BASE / "templates" / "UO_Capital_Template.pptx"
+TEMPLATE = APP / "templates" / "UO_Capital_Template.pptx"
 
 
 def rgb(hex_color):
