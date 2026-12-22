@@ -5,7 +5,9 @@ const { JSDOM } = require("jsdom");
 const { window } = new JSDOM(readFileSync(process.argv[2], "utf8"), { runScripts: "outside-only" });
 window.Plotly = {
   react(chart) { chart.textContent = "plotted"; },
-  purge(chart) { chart.replaceChildren(); }
+  newPlot: async id => window.document.getElementById(id),
+  Plots: { resize() {} },
+  purge(chart) { (typeof chart === "string" ? window.document.getElementById(chart) : chart).replaceChildren(); }
 };
 const script = window.document.scripts[window.document.scripts.length - 1];
 const app = window.eval(script.textContent + '\n;({D, state, positions, scenarioRun, krd, cards, totalReturn, render, holdingPeriod})');
@@ -31,6 +33,21 @@ if (process.argv[3] === "fixture") {
   assert.ok(get("hold-table").textContent.includes("A & <i>Trust</i>"));
   state.pid = "SHORT_DUR";
   app.render();
+  const header = cards.detail.querySelector(".card-head");
+  assert.equal(header.querySelector("h3").title, "");
+  header.querySelector("h3").click();
+  header.click();
+  assert.ok(!get("modal").classList.contains("open"));
+  header.querySelector(".expand").click();
+  assert.ok(get("modal").classList.contains("open"));
+  get("m-close").click();
+  assert.equal(cards.detail._spec.layout.xaxis.ticks, "");
+  assert.equal(cards.growth._spec.layout.xaxis.tickangle, 0);
+  // One day of history: price, yield and cost are single points, each with its own shape
+  const one = cards.detail._spec.traces;
+  assert.ok(one.every(t => t.mode === "markers" && t.marker.color && t.marker.size > 0));
+  assert.equal(new Set(one.map(t => t.marker.symbol)).size, one.length);
+  assert.equal(JSON.stringify(one.map(t => t.name)), JSON.stringify(["Price", "Yield to worst (right)", "Cost"]));
   assert.ok(get("hold-table").textContent.includes("from 06/30/26"));
   assert.ok(cards.holdings._spec.table.rows[0][11].endsWith("*"));
   state.hPeriod = "SP";

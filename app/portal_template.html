@@ -59,7 +59,6 @@
   .card.wide { grid-column: 1 / -1; }
   .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
   .card h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--navy); }
-  .card h3.clickable { cursor: pointer; } .card h3.clickable:hover { text-decoration: underline; text-decoration-color: var(--gold); }
   .card-sub { color: var(--grey); font-size: 12px; margin-top: 4px; }
   .card-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .chart { height: 300px; margin-top: 6px; }
@@ -328,7 +327,7 @@ function baseLayout(extra = {}) {
     margin: { l: 58, r: 16, t: 10, b: 40 }, paper_bgcolor: "#fff", plot_bgcolor: "#fff",
     font: { family: "Inter, -apple-system, Helvetica, Arial, sans-serif", size: 11, color: "#5C6B7A" },
     hoverlabel: { bgcolor: "#fff", bordercolor: "#E4E7EB", font: { color: "#1F2933" } },
-    xaxis: { showgrid: false, linecolor: "#CBD2D9", ticks: "outside", tickcolor: "#CBD2D9", automargin: true },
+    xaxis: { showgrid: false, linecolor: "#CBD2D9", ticks: "", automargin: true },
     yaxis: { gridcolor: "#EEF0F3", zerolinecolor: "#9AA5B1", automargin: true, tickformat: ",~f" },
     legend: { orientation: "h", y: -0.18, x: 0, font: { size: 11 } }, showlegend: false, bargap: 0.35,
   }, extra);
@@ -340,6 +339,13 @@ function card(parent, title, cls = "") {
   return c;
 }
 function plot(c, traces, layout, extra = {}) {
+  // A single holdings date has no line segment to draw, including in PDF exports.
+  for (const trace of traces) {
+    if (trace.mode === "lines" && trace.x.length === 1) {
+      trace.mode = "markers";
+      trace.marker = { size: 7, color: trace.line.color, ...trace.marker };
+    }
+  }
   const gd = c.querySelector(".chart");
   if (c !== cards.shift || $("assumptions").open) Plotly.react(gd, traces, layout, CONFIG);
   c._spec = { traces, layout, ...extra };
@@ -348,8 +354,6 @@ function plot(c, traces, layout, extra = {}) {
     b.title = "Open this chart on its own and export it as an image or a PDF page";
     b.onclick = () => openModal(c);
     c.querySelector(".card-tools").appendChild(b);
-    const h = c.querySelector("h3");
-    h.classList.add("clickable"); h.title = "Open on its own"; h.onclick = () => openModal(c);
   }
 }
 // Value-axis range with headroom so labels outside the bars never collide with the axis labels
@@ -714,7 +718,7 @@ function renderPerf() {
     { type: "scatter", mode: "lines", name: escapeText(P().name), x: xs, y: pa, line: { color: "#0B2545", width: 2.5 }, hovertemplate: "%{x|%b %Y}: $%{y:,.0f}<extra>Portfolio</extra>" },
     { type: "scatter", mode: "lines", name: escapeText(P().bench || "Benchmark"), x: xs, y: pb, line: { color: "#C9A227", width: 2 }, hovertemplate: "%{x|%b %Y}: $%{y:,.0f}<extra>Benchmark</extra>" },
   ], baseLayout({ showlegend: true, hovermode: "x unified",
-                  xaxis: { ...baseLayout().xaxis, type: "date", tickformat: "%b %y", tickangle: n > 36 ? -90 : 0, nticks: 30 },
+                  xaxis: { ...baseLayout().xaxis, type: "date", tickformat: "%b %y", tickangle: 0, nticks: 8 },
                   yaxis: { ...baseLayout().yaxis, tickprefix: "$", tickformat: ",.0f" } }));
   const cumA = (a / 10000 - 1) * 100, cumB = (b / 10000 - 1) * 100;
   cards.growth.querySelector(".card-sub").textContent = `${label(start)} to ${label(end)} · ${n} months · portfolio vs. ${P().bench || "benchmark"}`;
@@ -875,13 +879,19 @@ function renderHoldings(pos) {
   cards.detail.querySelector(".detail-tiles").innerHTML =
     (run ? t : t.slice(0, -1)).map(([k, v, s]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
   const upto = h.filter(r => r[0] <= state.asOf);
+  // With one day of history all three are single points, often at the same spot (price = cost on
+  // the purchase day, and each axis centres a lone point), so each gets its own shape.
+  const one = upto.length === 1 ? m => ({ marker: m }) : () => ({});
   plot(cards.detail, [
     { type: "scatter", mode: "lines", name: "Price", x: upto.map(r => r[0]), y: upto.map(r => r[2]), line: { color: "#0B2545", width: 2.2 },
+      ...one({ symbol: "circle-open", size: 14, line: { width: 2.5 } }),
       hovertemplate: "%{x|%b %d, %Y}: %{y:.3f}<extra>Price</extra>" },
     { type: "scatter", mode: "lines", name: "Yield to worst (right)", x: upto.map(r => r[0]), y: upto.map(r => r[1]), yaxis: "y2",
-      line: { color: "#C9A227", width: 2 }, hovertemplate: "%{x|%b %d, %Y}: %{y:.3f}%<extra>Yield</extra>" },
-    ...(sel.cost != null ? [{ type: "scatter", mode: "lines", name: "Cost", x: [upto[0][0], upto.at(-1)[0]], y: [sel.cost, sel.cost],
-      line: { color: "#8A96A3", width: 1, dash: "dot" }, hovertemplate: "Cost %{y:.3f}<extra></extra>" }] : []),
+      line: { color: "#C9A227", width: 2 }, ...one({ symbol: "diamond", size: 8 }),
+      hovertemplate: "%{x|%b %d, %Y}: %{y:.3f}%<extra>Yield</extra>" },
+    ...(sel.cost != null ? [{ type: "scatter", mode: "lines", name: "Cost", x: upto.length === 1 ? [upto[0][0]] : [upto[0][0], upto.at(-1)[0]], y: upto.length === 1 ? [sel.cost] : [sel.cost, sel.cost],
+      line: { color: "#8A96A3", width: 1, dash: "dot" }, ...one({ symbol: "line-ew-open", size: 22, line: { width: 2, color: "#8A96A3" } }),
+      hovertemplate: "Cost %{y:.3f}<extra></extra>" }] : []),
   ], baseLayout({ showlegend: true, hovermode: "x unified", margin: { l: 58, r: 58, t: 10, b: 40 },
       xaxis: { ...baseLayout().xaxis, type: "date", tickformat: "%b %y" },
       yaxis: { ...baseLayout().yaxis, tickformat: ".2f", title: { text: "Price", font: { size: 11 } } },

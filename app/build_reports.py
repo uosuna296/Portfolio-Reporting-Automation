@@ -42,7 +42,7 @@ from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import (XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION,
-                            XL_MARKER_STYLE, XL_TICK_LABEL_POSITION)
+                            XL_MARKER_STYLE, XL_TICK_LABEL_POSITION, XL_TICK_MARK)
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
@@ -489,6 +489,7 @@ def style_axes(ax, title):
     ax.set_title(title, loc="left", fontsize=11, color=NAVY, weight="bold", pad=12)
     ax.spines[["top", "right"]].set_visible(False)
     ax.tick_params(labelsize=8, colors=GREY)
+    ax.tick_params(axis="x", which="both", length=0, pad=5)
 
 
 def donut(weights, center_label):
@@ -528,9 +529,8 @@ def growth_chart(p, bench_name):
                 color=color, linewidth=1.8, label=label)
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"${v:,.0f}"))
     months = len(dates)
-    ax.xaxis.set_major_locator(mdates.MonthLocator(interval=max(1, -(-months // 30))))
+    ax.set_xticks([dates[i] for i in np.linspace(0, months - 1, min(8, months), dtype=int)])
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %y"))       # e.g. "Sep 19"
-    ax.tick_params(axis="x", labelrotation=90)
     ax.legend(frameon=False, fontsize=8, loc="best")
     style_axes(ax, "Growth of $10,000 Since Inception")
     fig.tight_layout()
@@ -886,6 +886,7 @@ def style_axes_native(chart, number_format):
     va.tick_labels.number_format = number_format
     va.tick_labels.number_format_is_linked = False
     ca.format.line.color.rgb = rgb("#B8C2CC")
+    ca.major_tick_mark = ca.minor_tick_mark = XL_TICK_MARK.NONE
     for axis in (va, ca):
         axis.tick_labels.font.size = Pt(9)
         axis.tick_labels.font.color.rgb = rgb(GREY)
@@ -1004,7 +1005,7 @@ def native_growth(placeholder, p, bench):
         series.format.line.width = Pt(1.75)
     style_axes_native(chart, "$#,##0")
     chart.value_axis.minimum_scale = float(np.floor(min(lows) / 1000) * 1000)
-    month_labels(chart, len(dates))
+    month_labels(chart, len(dates), rotate=False, target=8)
 
 
 def native_calendar(placeholder, p, bench):
